@@ -1,0 +1,490 @@
+#include "genie.h"
+#include <cstdio>
+#include <cstdlib>
+
+static const char *OUT_NAMES[OUT_COUNT] = {
+  "water", "dryer", "drain", "bowlDir", "bowl", "scoop", "dose", "scoopDir"};
+
+// ---------------------------------------------------------------- helpers
+
+Params parseForm(const std::string &body) {
+  Params p;
+  std::string key, cur;
+  bool inVal = false;
+  auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1; };
+  for (size_t i = 0; i <= body.size(); i++) {
+    char c = i < body.size() ? body[i] : '&';
+    if (c == '&') {
+      if (inVal) p[key] = cur;
+      key.clear(); cur.clear(); inVal = false;
+    } else if (c == '=' && !inVal) { key = cur; cur.clear(); inVal = true; }
+    else if (c == '+') cur += ' ';
+    else if (c == '%' && i + 2 < body.size() && hex(body[i + 1]) >= 0 && hex(body[i + 2]) >= 0) {
+      cur += (char)(hex(body[i + 1]) * 16 + hex(body[i + 2]));
+      i += 2;
+    } else cur += c;
+  }
+  return p;
+}
+
+std::string jsonStr(const std::string &s) {
+  std::string o = "\"";
+  for (unsigned char c : s) {
+    if (c == '"' || c == '\\') { o += '\\'; o += (char)c; }
+    else if (c == '\n') o += "\\n";
+    else if (c < 0x20) { char b[8]; snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+    else o += (char)c;
+  }
+  return o + "\"";
+}
+
+// ---------------------------------------------------------------- settings
+
+struct Field { const char *name; int Config::*v; int lo, hi; };
+static const Field FIELDS[] = {
+  {"catTask", &Config::catTask, 1, TASKLISTS}, {"powerTask", &Config::powerTask, 0, TASKLISTS},
+  {"catSeconds", &Config::catSeconds, 0, 60}, {"delayMin", &Config::delayMin, 1, 240},
+  {"forceHours", &Config::forceHours, 0, 168},
+  {"quiet1From", &Config::quiet1From, 0, 1439}, {"quiet1To", &Config::quiet1To, 0, 1439},
+  {"quiet2From", &Config::quiet2From, 0, 1439}, {"quiet2To", &Config::quiet2To, 0, 1439},
+  {"sensService", &Config::sensService, 1, 1023}, {"sensFree", &Config::sensFree, 1, 1023},
+  {"sensFull", &Config::sensFull, 1, 1023},
+};
+
+std::string Config::set(const Params &p) {
+  Config n = *this;
+  for (auto &f : FIELDS) {
+    auto it = p.find(f.name);
+    if (it == p.end()) continue;
+    char *end;
+    long v = strtol(it->second.c_str(), &end, 10);
+    if (it->second.empty() || *end || v < f.lo || v > f.hi)
+      return std::string(f.name) + " must be between " + std::to_string(f.lo) + " and " + std::to_string(f.hi);
+    n.*f.v = (int)v;
+  }
+  if (p.count("valveCheck")) n.valveCheck = p.at("valveCheck") == "1";
+  if (p.count("fuseCheck")) n.fuseCheck = p.at("fuseCheck") == "1";
+  if (!(n.sensService < n.sensFree && n.sensFree < n.sensFull))
+    return "Water sensor levels must rise: dirty, empty, full";
+  *this = n;
+  return "";
+}
+
+std::string Config::text() const {
+  std::string s;
+  for (auto &f : FIELDS) s += std::string(f.name) + "=" + std::to_string(this->*f.v) + "&";
+  return s + "valveCheck=" + (valveCheck ? "1" : "0") + "&fuseCheck=" + (fuseCheck ? "1" : "0");
+}
+
+std::string Config::json() const {
+  std::string s = "{";
+  for (auto &f : FIELDS) s += jsonStr(f.name) + ":" + std::to_string(this->*f.v) + ",";
+  return s + "\"valveCheck\":" + (valveCheck ? "true" : "false") + ",\"fuseCheck\":" + (fuseCheck ? "true" : "false") + "}";
+}
+
+// ---------------------------------------------------------------- outputs
+
+void Genie::set(Output o, bool on, uint32_t maxS) {
+  if (on && !out[o]) outSince[o] = now;
+  if (on) outMax[o] = maxS;
+  if (o == OUT_DRYER && on != out[o]) dryerS = 0;
+  out[o] = on;
+  hal.setOutput(o, on);
+}
+
+// Always remove power before the direction relay moves, and let the contacts settle.
+void Genie::motor(Output power, Output dir, int direction, uint32_t maxS) {
+  set(power, false);
+  if (direction) hal.pauseMs(20);
+  set(dir, direction == 2);
+  if (direction) { hal.pauseMs(20); set(power, true, maxS); }
+}
+
+void Genie::everythingOff() {
+  // Direction relays last, so no motor is ever switched under power.
+  for (Output o : {OUT_WATER, OUT_DRYER, OUT_DOSE, OUT_DRAIN, OUT_BOWL, OUT_SCOOP, OUT_BOWL_DIR, OUT_SCOOP_DIR})
+    set(o, false);
+}
+
+// ---------------------------------------------------------------- start up
+
+void Genie::begin(uint32_t nowMs) {
+  now = last100 = last1s = nowMs;
+  everythingOff();
+  auto c = hal.load("config");
+  if (!c.empty()) cfg.set(parseForm(c));
+  savedState = atoi(hal.load("state").c_str());
+  if (savedState < 0 || savedState > 3) savedState = 0;
+  err = ERR_POWER_UP;
+  changed();
+}
+
+void Genie::rememberState() {
+  if (state == savedState) return;
+  savedState = state;
+  hal.save("state", std::to_string(state));
+}
+
+// ---------------------------------------------------------------- timing
+
+void Genie::tick(uint32_t nowMs) {
+  now = nowMs;
+  trackCat();
+  // Runs missed ticks too, so a slow moment does not stretch the cleaning program.
+  // After a long stall only the recent ones are caught up.
+  if (now - last100 > 2000) last100 = now - 100;
+  while (now - last100 >= 100) { last100 += 100; tick100(); }
+  if (now - last1s > 5000) last1s = now - 1000;
+  while (now - last1s >= 1000) { last1s += 1000; tick1s(); }
+}
+
+void Genie::trackCat() {
+  bool seen = hal.catSeen();
+  if (seen != catNow) { catNow = seen; catEdge = now; }
+  if (catIn && now - catLast > 60000) { catIn = false; changed(); }
+  if (!seen || now - catEdge < 20) return;       // 20 ms debounce
+  bool first = !catIn;
+  if (first) { catIn = true; catSince = now; }
+  catLast = now;
+  catEver = true;
+  if (first) changed();
+  if (!autoMode || state || service) return;
+  // The wait restarts for as long as the cat is around.
+  if (startIn || now - catSince >= (uint32_t)cfg.catSeconds * 1000) {
+    if (!startIn) changed();
+    startIn = cfg.delayMin * 60;
+  }
+}
+
+void Genie::tick100() {
+  // Hard limits. These apply to cleaning and service mode alike.
+  if (out[OUT_WATER] && now - outSince[OUT_WATER] >= MAX_WATER_S * 1000) return setError(ERR_LIMIT);
+  if (out[OUT_DRYER] && now - outSince[OUT_DRYER] >= MAX_DRYER_S * 1000) return setError(ERR_LIMIT);
+  for (int i = 0; i < OUT_COUNT; i++)
+    if (out[i] && outMax[i] && now - outSince[i] >= outMax[i] * 1000) {
+      if (i == OUT_BOWL) motor(OUT_BOWL, OUT_BOWL_DIR, 0);
+      else if (i == OUT_SCOOP) motor(OUT_SCOOP, OUT_SCOOP_DIR, 0);
+      else set((Output)i, false);
+    }
+
+  if (!state) return;
+  water = hal.waterSensor();
+  if (waitT > 0) waitT--;
+  if (waitWater == 1 && (water > cfg.sensFull || (cfg.valveCheck && !hal.waterValveOn()))) waitWater = waitT = 0;
+  else if (waitWater == 2 && water < cfg.sensFree) waitWater = waitT = 0;
+  else if (waitWater && !waitT) return finish(waitWater == 1 ? ERR_FILL : ERR_DRAIN);
+
+  while (state && !waitT && !waitWater) {
+    if (++ptr >= prog.tasks.size()) return finish(0);
+    exec(prog.tasks[ptr]);
+  }
+}
+
+void Genie::tick1s() {
+  // Dryer fuse, after the dryer has had a moment to start.
+  if (out[OUT_DRYER]) {
+    if (++dryerS >= 2 && cfg.fuseCheck && !hal.dryerOk()) return setError(ERR_DRYER_FUSE);
+  }
+  if (locked && ++lockedS > 3600) setLocked(false);
+  if (state || service) { dirtyS = 0; return; }
+
+  water = hal.waterSensor();
+  idleS++;
+
+  if (err == ERR_POWER_UP && ++upS >= 180) {
+    // Nobody confirmed the restart: go back to automatic, resuming an interrupted wash.
+    int resume = savedState >= 2 ? cfg.powerTask : savedState == 1 ? cfg.catTask : 0;
+    if (resume && cfg.powerTask && (catRecent() || quietTime())) return;      // wait until the cat has gone
+    autoMode = true;
+    err = 0;
+    idleS = 0;
+    changed();
+    if (resume && cfg.powerTask) launch(resume); else rememberState();
+    return;
+  }
+  if (err == ERR_POWER_UP) return;
+
+  // A dry bowl should read low; a raised value means the sensor needs cleaning.
+  if (water > cfg.sensService) {
+    if (++dirtyS == 20 * 60) setError(ERR_SENSOR_DIRTY);
+  } else {
+    dirtyS = 0;
+    if (err == ERR_SENSOR_DIRTY) clearError();
+  }
+  if (!autoMode || err > ERR_SENSOR_DIRTY) return;
+
+  if (cfg.forceHours && !startIn && !pending && idleS >= cfg.forceHours * 3600) { startIn = 60; changed(); }
+  if (startIn && --startIn == 0) pending = true;
+  if (pending && !locked && !quietTime() && !catRecent()) { pending = false; launch(cfg.catTask); }
+}
+
+bool Genie::quietTime() {
+  int t = hal.minuteOfDay();
+  if (t < 0) return false;
+  auto in = [t](int a, int b) { return a != b && (a < b ? t >= a && t < b : t >= a || t < b); };
+  return in(cfg.quiet1From, cfg.quiet1To) || in(cfg.quiet2From, cfg.quiet2To);
+}
+
+// ---------------------------------------------------------------- cleaning program
+
+void Genie::exec(const Task &t) {
+  switch (t.op) {
+    case Op::Wait: waitT = t.arg; break;
+    case Op::BowlStop: motor(OUT_BOWL, OUT_BOWL_DIR, 0); break;
+    case Op::BowlCcw: motor(OUT_BOWL, OUT_BOWL_DIR, 1); break;
+    case Op::BowlCw: motor(OUT_BOWL, OUT_BOWL_DIR, 2); break;
+    case Op::ScoopStop: motor(OUT_SCOOP, OUT_SCOOP_DIR, 0); break;
+    case Op::ScoopUp: motor(OUT_SCOOP, OUT_SCOOP_DIR, 1); break;
+    case Op::ScoopDown: motor(OUT_SCOOP, OUT_SCOOP_DIR, 2); break;
+    case Op::DrainOff: set(OUT_DRAIN, false); break;
+    case Op::DrainOn: set(OUT_DRAIN, true); break;
+    case Op::DoseOff: set(OUT_DOSE, false); break;
+    case Op::DoseOn: set(OUT_DOSE, true); break;
+    case Op::DryerOff: set(OUT_DRYER, false); break;
+    case Op::DryerOn: set(OUT_DRYER, true); state = 3; rememberState(); changed(); break;
+    case Op::WaterOff: set(OUT_WATER, false); break;
+    case Op::WaterOn: set(OUT_WATER, true); state = 2; rememberState(); changed(); break;
+    case Op::WaitCovered: waitWater = 1; waitT = t.arg; break;
+    case Op::WaitFree: waitWater = 2; waitT = t.arg; break;
+    case Op::CheckWaterOn: if (cfg.valveCheck && !hal.waterValveOn()) finish(ERR_FILL); break;
+    case Op::CheckWaterOff: if (cfg.valveCheck && hal.waterValveOn()) finish(ERR_FILL); break;
+  }
+}
+
+std::string Genie::launch(int slot) {
+  auto p = parseTasklist(tasklistText(slot));
+  if (!p.error.empty()) { setError(ERR_TASK_INVALID); return "Tasklist " + std::to_string(slot) + ": " + p.error; }
+  everythingOff();
+  prog = p;
+  running = slot;
+  ptr = 0;
+  waitT = waitWater = 0;
+  state = 1;
+  startIn = 0;
+  pending = catIn = false;
+  err = 0;
+  rememberState();
+  changed();
+  exec(prog.tasks[0]);
+  return "";
+}
+
+void Genie::finish(int e) {
+  everythingOff();
+  state = waitT = waitWater = 0;
+  running = 0;
+  startIn = 0;
+  pending = catIn = false;
+  idleS = 0;
+  rememberState();
+  changed();
+  if (e) setError(e);
+}
+
+int Genie::remaining() const {
+  if (!state) return 0;
+  uint32_t t = waitWater ? 0 : waitT;
+  for (size_t i = ptr + 1; i < prog.tasks.size(); i++)
+    if (prog.tasks[i].op == Op::Wait) t += prog.tasks[i].arg;
+  return (int)(t / 10);
+}
+
+// ---------------------------------------------------------------- commands
+
+std::string Genie::start(int slot) {
+  if (slot < 0 || slot > TASKLISTS) return "No such tasklist";
+  if (service) return "Leave service mode first";
+  if (state) return "Already cleaning";
+  if (err == ERR_POWER_UP) return "Confirm the restart first";
+  if (err > ERR_SENSOR_DIRTY) return "Clear the error first";
+  if (locked) return "Cleaning is locked";
+  if (catRecent()) return "A cat was seen in the last minute";
+  return launch(slot ? slot : selected);
+}
+
+std::string Genie::stop() {
+  if (!state) return "Not cleaning";
+  finish(0);
+  motor(OUT_SCOOP, OUT_SCOOP_DIR, 1, 20);          // raise the arm, as the original does
+  return "";
+}
+
+void Genie::allOff() {
+  if (state) finish(0); else everythingOff();
+  startIn = 0;
+  pending = autoMode = false;
+  changed();
+}
+
+std::string Genie::setAuto(bool on) {
+  if (service) return "Leave service mode first";
+  if (err == ERR_POWER_UP) return "Confirm the restart first";
+  autoMode = on;
+  startIn = 0;
+  pending = catIn = false;
+  idleS = 0;
+  changed();
+  return "";
+}
+
+std::string Genie::setSelected(int slot) {
+  if (slot < 1 || slot > TASKLISTS) return "No such tasklist";
+  selected = slot;
+  changed();
+  return "";
+}
+
+std::string Genie::setService(bool on) {
+  if (on == service) return "";
+  if (state) finish(0);
+  everythingOff();
+  service = on;
+  autoMode = false;
+  startIn = 0;
+  pending = catIn = false;
+  if (on) clearError();
+  changed();
+  return "";
+}
+
+// Service mode limits in seconds, from the original CATGenie.h.
+std::string Genie::serviceOutput(const std::string &what, const std::string &a) {
+  if (!service) return "Only available in service mode";
+  bool on = a == "on";
+  if (what == "bowl" && (a == "stop" || a == "ccw" || a == "cw"))
+    motor(OUT_BOWL, OUT_BOWL_DIR, a == "stop" ? 0 : a == "ccw" ? 1 : 2, 20 * 60);
+  else if (what == "scoop" && (a == "stop" || a == "up" || a == "down"))
+    motor(OUT_SCOOP, OUT_SCOOP_DIR, a == "stop" ? 0 : a == "up" ? 1 : 2, 20);
+  else if (!on && a != "off") return "Unknown action";
+  else if (what == "drain") set(OUT_DRAIN, on, 2 * 60);
+  else if (what == "dose") set(OUT_DOSE, on, 10);
+  else if (what == "dryer") {
+    if (on && out[OUT_WATER]) return "Turn the water off first";
+    set(OUT_DRYER, on, 15 * 60);
+  } else if (what == "water") {
+    if (on && out[OUT_DRYER]) return "Turn the dryer off first";
+    set(OUT_WATER, on, 110);
+  } else return "Unknown output";
+  return "";
+}
+
+std::string Genie::setLocked(bool on) {
+  if (service) return "Leave service mode first";
+  locked = on;
+  lockedS = 0;
+  changed();
+  return "";
+}
+
+std::string Genie::setChildLock(bool on) {
+  if (service) return "Leave service mode first";
+  childLock = on;
+  changed();
+  return "";
+}
+
+void Genie::setError(int e) {
+  // Always switch off first, even if another error is already showing.
+  if (e != ERR_SENSOR_DIRTY) {
+    if (state) finish(0); else everythingOff();
+    startIn = 0;
+    pending = false;
+  }
+  if (err > ERR_SENSOR_DIRTY && err < ERR_POWER_UP) return;   // keep the first real error
+  err = e;
+  changed();
+}
+
+void Genie::clearError() {
+  if (!err) return;
+  if (err == ERR_POWER_UP) rememberState();
+  err = 0;
+  dirtyS = 0;
+  changed();
+}
+
+std::string Genie::setConfig(const Params &p) {
+  if (state) return "Settings cannot change during cleaning";
+  auto e = cfg.set(p);
+  if (!e.empty()) return e;
+  return hal.save("config", cfg.text()) ? "" : "Could not save settings";
+}
+
+static std::string slotName(int slot) { return "task" + std::to_string(slot); }
+
+std::string Genie::saveTasklist(int slot, const std::string &text) {
+  if (slot < 1 || slot > TASKLISTS) return "No such tasklist";
+  if (state) return "Tasklists cannot change during cleaning";
+  if (text.size() > 16384) return "File is larger than 16 KB";
+  auto p = parseTasklist(text);
+  if (!p.error.empty()) return p.error;
+  return hal.save(slotName(slot), text) ? "" : "Could not save the tasklist";
+}
+
+std::string Genie::resetTasklist(int slot) {
+  if (slot < 1 || slot > TASKLISTS) return "No such tasklist";
+  if (state) return "Tasklists cannot change during cleaning";
+  return hal.save(slotName(slot), "") ? "" : "Could not reset the tasklist";
+}
+
+std::string Genie::tasklistText(int slot) {
+  auto t = hal.load(slotName(slot));
+  return t.empty() ? builtinTasklist(slot) : t;
+}
+
+void Genie::button() {
+  if (state) { stop(); return; }                   // stopping always works, even with child lock
+  if (childLock || service) return;
+  if (err) clearError(); else start(0);
+}
+
+// ---------------------------------------------------------------- status
+
+std::string Genie::info() {
+  static const char *PHASE[] = {"", "scooping", "washing", "drying"};
+  if (err > ERR_SENSOR_DIRTY && err < ERR_POWER_UP) return "Error: " + std::to_string(err);
+  if (service) return "Service mode !!!!";
+  if (state) return "Cleaning - time to go (min): " + std::to_string(remaining() / 60) + " - " + PHASE[state];
+  if (err == ERR_POWER_UP) return "Restart after power-on";
+  if (quietTime()) return "Outside global cleaning times";
+  if (locked) return "Cleaning is locked";
+  if (pending) return "Start cleaning pending";
+  if (startIn) return "Start cleaning in: " + std::to_string((startIn + 59) / 60) + " Minutes";
+  return "Ready";
+}
+
+std::string Genie::mqttState() {
+  auto sw = [](bool b) { return std::string(b ? "ON@" : "OFF@"); };
+  return info() + "@" + std::to_string(autoMode ? 5 : selected) + "@" + sw(err > ERR_SENSOR_DIRTY) + sw(locked) +
+         sw(childLock) + sw(err == ERR_SENSOR_DIRTY) + std::to_string(water) + "@";
+}
+
+void Genie::mqttCommand(const std::string &m) {
+  auto at = m.find('@');
+  std::string key = m.substr(0, at), val = at == std::string::npos ? "" : m.substr(at + 1);
+  val = val.substr(0, val.find_first_of("@\r\n "));
+  if (service) { changed(); return; }
+  bool on = val == "ON", off = val == "OFF";
+  if (key == "CATError") { if (on) setError(ERR_MQTT); else if (off) clearError(); }
+  else if (key == "CATLocked") { if (on || off) setLocked(on); }
+  else if (key == "CATChildLock") { if (on || off) setChildLock(on); }
+  else if (key == "CATProgram") {
+    int n = atoi(val.c_str());
+    if (val == "5") setAuto(true);
+    else if (val == "0" || (n >= 1 && n <= 4)) { if (setAuto(false).empty()) setSelected(n ? n : 1); }
+  } else if (key == "CATStartCleaning") { if (on) start(0); }
+  changed();
+}
+
+std::string Genie::statusJson() {
+  auto b = [](bool v) { return std::string(v ? "true" : "false"); };
+  std::string s = "{\"state\":" + std::to_string(state) + ",\"running\":" + std::to_string(running) +
+    ",\"remaining\":" + std::to_string(remaining()) + ",\"total\":" + std::to_string(state ? prog.seconds() : 0) +
+    ",\"error\":" + std::to_string(err) + ",\"auto\":" + b(autoMode) + ",\"selected\":" + std::to_string(selected) +
+    ",\"locked\":" + b(locked) + ",\"childLock\":" + b(childLock) + ",\"service\":" + b(service) +
+    ",\"pending\":" + b(pending) + ",\"startIn\":" + std::to_string(startIn) + ",\"quiet\":" + b(quietTime()) +
+    ",\"cat\":" + b(catNow) + ",\"catRecent\":" + b(catRecent()) + ",\"water\":" + std::to_string(water) +
+    ",\"idle\":" + std::to_string(idleS) + ",\"clock\":" + std::to_string(hal.minuteOfDay()) + ",\"out\":{";
+  for (int i = 0; i < OUT_COUNT; i++) s += (i ? ",\"" : "\"") + std::string(OUT_NAMES[i]) + "\":" + b(out[i]);
+  return s + "}}";
+}

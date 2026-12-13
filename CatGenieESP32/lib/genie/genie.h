@@ -1,0 +1,120 @@
+// CatGenie controller: port of CATGenie.cpp and the state handling in CATControl.ino.
+// Hardware independent; everything physical goes through Hal.
+#pragma once
+#include "tasklist.h"
+#include <map>
+
+struct Hal {
+  virtual ~Hal() {}
+  virtual void setOutput(Output o, bool on) = 0;
+  virtual void pauseMs(uint32_t ms) = 0;        // relay settling time
+  virtual int waterSensor() = 0;                // 0..1023, same scale as the original
+  virtual bool waterValveOn() = 0;              // valve really has power
+  virtual bool dryerOk() = 0;                   // heater thermal fuse intact
+  virtual bool catSeen() = 0;
+  virtual int minuteOfDay() = 0;                // local time, -1 if unknown
+  virtual std::string load(const std::string &name) = 0;
+  virtual bool save(const std::string &name, const std::string &data) = 0;
+};
+
+typedef std::map<std::string, std::string> Params;
+Params parseForm(const std::string &body);      // a=b&c=d, URL encoded
+std::string jsonStr(const std::string &s);      // quoted and escaped
+
+struct Config {
+  int catTask = 1;          // tasklist for automatic cleaning
+  int powerTask = 0;        // after a power cut during wash/dry, 0 = none
+  int catSeconds = 5;       // cat must stay this long
+  int delayMin = 5;         // wait after the cat has left
+  int forceHours = 18;      // clean anyway after this long, 0 = never
+  int quiet1From = 0, quiet1To = 0, quiet2From = 0, quiet2To = 0;   // minute of day
+  bool valveCheck = true;   // valve feedback is wired
+  bool fuseCheck = true;    // dryer fuse sensor is wired
+  int sensService = 350, sensFree = 580, sensFull = 850;
+  std::string set(const Params &p);             // returns an error or ""; unchanged on error
+  std::string text() const;                     // storable with parseForm
+  std::string json() const;
+};
+
+enum Error {
+  ERR_NONE = 0, ERR_SENSOR_DIRTY = 1, ERR_FILL = 2, ERR_DRAIN = 3, ERR_DRYER_FUSE = 4,
+  ERR_NO_TASK = 5, ERR_TASK_INVALID = 6, ERR_LIMIT = 7, ERR_MANUAL = 11, ERR_MQTT = 12,
+  ERR_POWER_UP = 99
+};
+
+class Genie {
+public:
+  explicit Genie(Hal &h) : hal(h) {}
+  void begin(uint32_t nowMs);
+  void tick(uint32_t nowMs);                    // call at least every 20 ms or so
+
+  // Each returns "" when accepted or a reason when refused.
+  std::string start(int tasklist);              // 0 = the selected tasklist
+  std::string stop();                           // stop and raise the scoop arm
+  void allOff();                                // stop everything at once
+  std::string setAuto(bool on);
+  std::string setSelected(int tasklist);
+  std::string setService(bool on);
+  std::string serviceOutput(const std::string &what, const std::string &action);
+  std::string setLocked(bool on);
+  std::string setChildLock(bool on);
+  void setError(int e);
+  void clearError();
+  std::string setConfig(const Params &p);
+  std::string saveTasklist(int slot, const std::string &text);
+  std::string resetTasklist(int slot);
+  std::string tasklistText(int slot);
+  void button();                                // physical START button
+
+  std::string statusJson();
+  std::string info();                           // same wording as the original MQTT message
+  std::string mqttState();                      // original '@' separated format
+  void mqttCommand(const std::string &msg);
+
+  Config cfg;
+  int error() const { return err; }
+  bool cleaning() const { return state != 0; }
+  bool output(Output o) const { return out[o]; }
+  bool childLocked() const { return childLock; }
+  bool inService() const { return service; }
+  uint32_t changes = 0;                         // bumped when MQTT should publish
+
+private:
+  Hal &hal;
+  uint32_t now = 0, last100 = 0, last1s = 0;
+  bool out[OUT_COUNT] = {};
+  uint32_t outSince[OUT_COUNT] = {}, outMax[OUT_COUNT] = {};
+
+  Tasklist prog;
+  size_t ptr = 0;
+  int state = 0;                                // 0 idle, 1 scooping, 2 washing, 3 drying
+  int savedState = 0, running = 0;
+  int waitT = 0;                                // tenths of a second
+  int waitWater = 0;                            // 1 covered, 2 free
+
+  bool autoMode = false, locked = false, childLock = false, service = false, pending = false;
+  int selected = 1, err = ERR_POWER_UP;
+  int lockedS = 0, upS = 0, idleS = 0, dirtyS = 0, dryerS = 0;
+  int startIn = 0;                              // seconds until automatic start
+  bool catIn = false, catNow = false, catEver = false;
+  uint32_t catSince = 0, catLast = 0, catEdge = 0;
+  int water = 0;
+
+  void set(Output o, bool on, uint32_t maxS = 0);
+  void motor(Output power, Output dir, int direction, uint32_t maxS = 0); // 0 stop, 1, 2 = dir relay on
+  void everythingOff();
+  void tick100();
+  void tick1s();
+  void trackCat();
+  void exec(const Task &t);
+  void finish(int e);
+  void rememberState();
+  std::string launch(int tasklist);
+  bool quietTime();
+  bool catRecent() const { return catEver && now - catLast < 60000; }
+  int remaining() const;
+  void changed() { changes++; }
+};
+
+// Tasklists compiled into the firmware (defined in generated assets).
+const char *builtinTasklist(int slot);

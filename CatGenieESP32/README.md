@@ -1,0 +1,40 @@
+# CatGenie controller for the LILYGO T-Relay-8 (ESP32)
+
+A port of MyCATControl (Arduino MKR1000) with a new web page. It uses the original cleaning programs unchanged.
+
+**Status:** tested against a simulated machine. Not yet run on a real board or a real CatGenie.
+
+## Try it without hardware
+
+    make sim SPEED=20      # then open http://localhost:8080
+    make test
+
+## Install
+
+1. Install PlatformIO (`pip install platformio`).
+2. **Unplug mains power.** Connect LILYGO's T-U2T adapter to the board's USB-C port.
+3. Bare board test first: `pio run -e bench -t upload`. Relays click, sensors are simulated, nothing else may be connected.
+4. Real firmware: `pio run -e trelay8 -t upload`, then `pio device monitor`.
+5. The monitor prints the password for the `CatGenie-Setup` Wi-Fi network. Join it, open http://192.168.4.1 and enter your Wi-Fi under Settings. Write the password down: the setup network returns if your Wi-Fi is unavailable for 3 minutes.
+6. Open http://catgenie.local. Set a page password under Settings.
+
+Later updates: Settings > Firmware, using `.pio/build/trelay8/firmware.bin`.
+
+Wiring is in [docs/WIRING.md](docs/WIRING.md). Read it before connecting anything.
+
+## What differs from the original
+
+- Every output is switched off at the end of a program, on any error, and at start-up. If the control code hangs, a watchdog restarts the board.
+- Water is cut after 120 s and the dryer after 30 min, whatever the program says. Programs that would exceed this are refused.
+- Cleaning never starts within a minute of the cat being seen. An unplugged cat sensor reads as "cat present", so cleaning stays blocked.
+- The front panel is replaced by the web page, plus one optional start/stop button and buzzer.
+- RS485 sync between several CatGenies is not included. Use the lock over MQTT instead.
+- The clock comes from the internet (NTP). Until it is set, quiet hours are ignored.
+- MQTT messages keep the original format. `CATProgram@5` is automatic, `1` to `4` select that program.
+- The cat sensor is not watched during a cleaning cycle, as in the original.
+
+## Layout
+
+- `lib/genie` control logic, shared by firmware, tests and simulator
+- `src` board support, Wi-Fi, web server, MQTT
+- `web` the page, `tasklists` the built-in programs (both compiled into the firmware)

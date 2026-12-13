@@ -1,0 +1,374 @@
+// CatGenie controller firmware for the LILYGO T-Relay-8.
+#include <Arduino.h>
+#include <ESPmDNS.h>
+#include <LittleFS.h>
+#include <Preferences.h>
+#include <PubSubClient.h>
+#include <Update.h>
+#include <WebServer.h>
+#include <WiFi.h>
+#include <driver/rmt.h>
+#include <esp_task_wdt.h>
+#include "api.h"
+#include "assets.h"
+#include "pins.h"
+#ifdef BENCH_MODE
+#include "simplant.h"
+#endif
+
+// ---------------------------------------------------------------- hardware
+
+class BoardHal : public Hal {
+public:
+  bool idle = true;                                  // lets the water LED rest
+#ifdef BENCH_MODE
+  SimPlant plant;
+#endif
+
+  void relaysOff() {
+    for (uint8_t p : RELAY_PIN) { digitalWrite(p, LOW); pinMode(p, OUTPUT); digitalWrite(p, LOW); }
+  }
+
+  void begin() {
+    pinMode(PIN_WATER_LED, OUTPUT);
+    pinMode(PIN_BUZZER, OUTPUT);
+    pinMode(PIN_STATUS_LED, OUTPUT);
+    pinMode(PIN_CAT_SENSOR, INPUT_PULLUP);
+    pinMode(PIN_BUTTON, INPUT_PULLUP);
+    pinMode(PIN_DRYER_FUSE, INPUT);                  // 35 and 36 need external pull-ups
+    pinMode(PIN_VALVE_FEEDBACK, INPUT);
+    startCatLed();
+  }
+
+  // Feedback may come from an AC optocoupler that pulses at mains frequency,
+  // so "low at some point in the last 100 ms" counts as on.
+  void poll() {
+    uint32_t t = millis();
+    if (!digitalRead(PIN_DRYER_FUSE)) fuseLow = t;
+    if (!digitalRead(PIN_VALVE_FEEDBACK)) valveLow = t;
+#ifdef BENCH_MODE
+    static uint32_t last = t;
+    plant.step((t - last) / 1000.0);
+    last = t;
+#endif
+  }
+
+  void setOutput(Output o, bool on) override {
+    digitalWrite(RELAY_PIN[o], on);
+#ifdef BENCH_MODE
+    plant.out[o] = on;
+#endif
+  }
+  void pauseMs(uint32_t ms) override { delay(ms); }
+
+#ifdef BENCH_MODE
+  int waterSensor() override { return plant.sensor(); }
+  bool waterValveOn() override { return plant.valveOn(); }
+  bool dryerOk() override { return true; }
+  bool catSeen() override { return false; }
+#else
+  int waterSensor() override {
+    if (!ledOn) { digitalWrite(PIN_WATER_LED, HIGH); ledOn = true; delay(50); smooth = -1; }
+    uint32_t mv = 0;
+    for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(PIN_WATER_SENSOR);
+    // Same 0..1023 scale as the original 3.3 V, 10 bit converter.
+    float v = min(1023.0f, mv / 8 * WATER_DIVIDER / 3300.0f * 1023.0f);
+    smooth = smooth < 0 ? v : 0.8f * v + 0.2f * smooth;
+    if (idle) { digitalWrite(PIN_WATER_LED, LOW); ledOn = false; }
+    return (int)smooth;
+  }
+  bool waterValveOn() override { return millis() - valveLow < 100; }
+  bool dryerOk() override { return millis() - fuseLow < 100; }
+  bool catSeen() override { return digitalRead(PIN_CAT_SENSOR); }
+#endif
+
+  int minuteOfDay() override {
+    time_t t = time(nullptr);
+    if (t < 1700000000) return -1;                   // clock not set by NTP yet
+    struct tm l;
+    localtime_r(&t, &l);
+    return l.tm_hour * 60 + l.tm_min;
+  }
+
+  std::string load(const std::string &name) override {
+    auto path = "/" + name;
+    if (!LittleFS.exists(path.c_str())) return "";
+    File f = LittleFS.open(path.c_str(), "r");
+    std::string s(f.size(), 0);
+    s.resize(f.read((uint8_t *)&s[0], s.size()));
+    return s;
+  }
+  // Written to a temporary file first, so a power cut cannot leave half a file.
+  bool save(const std::string &name, const std::string &data) override {
+    auto path = "/" + name;
+    if (data.empty()) return !LittleFS.exists(path.c_str()) || LittleFS.remove(path.c_str());
+    File f = LittleFS.open("/tmp", "w");
+    if (!f) return false;
+    bool ok = f.write((const uint8_t *)data.data(), data.size()) == data.size();
+    f.close();
+    return ok && LittleFS.rename("/tmp", path.c_str());
+  }
+
+private:
+  bool ledOn = false;
+  float smooth = -1;
+  uint32_t fuseLow = 0x80000000, valveLow = 0x80000000;
+
+  // Six pulses at 34.5 kHz, then a pause, repeated by hardware without any CPU time.
+  void startCatLed() {
+    rmt_config_t c = RMT_DEFAULT_CONFIG_TX((gpio_num_t)PIN_CAT_LED, RMT_CHANNEL_0);
+    c.clk_div = 8;                                   // 0.1 us per tick
+    c.tx_config.loop_en = true;
+    c.tx_config.idle_level = RMT_IDLE_LEVEL_LOW;
+    static rmt_item32_t burst[6];
+    for (int i = 0; i < 6; i++) {
+      burst[i].level0 = 1; burst[i].duration0 = 145;
+      burst[i].level1 = 0; burst[i].duration1 = i < 5 ? 145 : 145 + 870;
+    }
+    ESP_ERROR_CHECK(rmt_config(&c));
+    ESP_ERROR_CHECK(rmt_driver_install(c.channel, 0, 0));
+    ESP_ERROR_CHECK(rmt_write_items(c.channel, burst, 6, false));
+  }
+};
+
+static BoardHal hal;
+static Genie genie(hal);
+static SemaphoreHandle_t genieMutex;
+struct Lock {
+  Lock() { xSemaphoreTake(genieMutex, portMAX_DELAY); }
+  ~Lock() { xSemaphoreGive(genieMutex); }
+};
+
+static void panel() {
+  static uint32_t pressed = 0, beepUntil = 0;
+  static bool down = false, wasCleaning = false;
+  static int lastErr = ERR_POWER_UP;
+  uint32_t t = millis();
+  bool d = !digitalRead(PIN_BUTTON);
+  if (d != down) {
+    down = d;
+    if (d) pressed = t;
+    else if (t - pressed >= 50) genie.button();
+  }
+  int e = genie.error();
+  if (genie.cleaning() && !wasCleaning) beepUntil = t + 500;
+  if (e != lastErr && e > ERR_SENSOR_DIRTY) beepUntil = t + 3000;
+  if (!e && lastErr) beepUntil = t;
+  wasCleaning = genie.cleaning();
+  lastErr = e;
+  digitalWrite(PIN_BUZZER, (int32_t)(beepUntil - t) > 0);
+  digitalWrite(PIN_STATUS_LED, !(e ? t / 500 % 2 : genie.cleaning()));
+}
+
+// Cleaning runs in its own task, so a slow network can never delay it. If the task
+// ever hangs, the watchdog restarts the board, which opens every relay.
+static void controlTask(void *) {
+  esp_task_wdt_add(nullptr);
+  TickType_t wake = xTaskGetTickCount();
+  for (;;) {
+    {
+      Lock l;
+      hal.poll();
+      hal.idle = !genie.cleaning();
+      genie.tick(millis());
+      panel();
+    }
+    esp_task_wdt_reset();
+    vTaskDelayUntil(&wake, pdMS_TO_TICKS(10));
+    if (xTaskGetTickCount() - wake > 100) wake = xTaskGetTickCount();
+  }
+}
+
+// ---------------------------------------------------------------- network
+
+static Preferences prefs;
+static WebServer web(80);
+static WiFiClient net;
+static PubSubClient mqtt(net);
+static String adminPw, mqttHost, mqttSub, mqttPub;
+static bool apOn = false, updateOk = false;
+static uint32_t restartAt = 0;
+
+struct Setting { const char *key, *fallback; size_t max; bool secret; };
+static const Setting SETTINGS[] = {
+  {"ssid", "", 32, false}, {"pass", "", 63, true},
+  {"tz", "EST5EDT,M3.2.0,M11.1.0", 60, false},
+  {"mqttHost", "", 60, false}, {"mqttPort", "1883", 5, false}, {"mqttUser", "", 60, false}, {"mqttPass", "", 60, true},
+  {"mqttPub", "/home/openhab/cat", 60, false}, {"mqttSub", "/home/cat", 60, false},
+  {"admin", "", 60, true},
+};
+static String setting(const char *key) {
+  for (auto &s : SETTINGS) if (!strcmp(s.key, key)) return prefs.isKey(key) ? prefs.getString(key) : String(s.fallback);
+  return "";
+}
+
+static void reply(const Reply &r) {
+  web.sendHeader("Cache-Control", "no-store");
+  web.send(r.code, r.type.c_str(), r.body.c_str());
+}
+
+static bool allowed() { return !adminPw.length() || web.authenticate("admin", adminPw.c_str()); }
+// Other websites cannot send this header, so they cannot operate the machine through a visitor's browser.
+static bool postAllowed() { return web.header("X-CatGenie") == "1"; }
+
+static void systemGet() {
+  Reply r;
+  r.body = "{";
+  for (auto &s : SETTINGS)
+    if (!s.secret) r.body += jsonStr(s.key) + ":" + jsonStr(setting(s.key).c_str()) + ",";
+  r.body += "\"ip\":" + jsonStr(WiFi.localIP().toString().c_str()) + ",\"rssi\":" + std::to_string(WiFi.RSSI()) +
+            ",\"ap\":" + (apOn ? "true" : "false") + ",\"mqttOk\":" + (mqtt.connected() ? "true" : "false") +
+            ",\"hasPassword\":" + (adminPw.length() ? "true" : "false") + ",\"version\":" + jsonStr(FW_VERSION) + "}";
+  reply(r);
+}
+
+static std::string systemSet(Params p) {
+  for (auto &s : SETTINGS) if (p.count(s.key) && p[s.key].size() > s.max) return std::string(s.key) + " is too long";
+  if (p.count("pass") && p["pass"].size() < 8) return "Wi-Fi password needs at least 8 characters";
+  if (p.count("mqttPort") && (atoi(p["mqttPort"].c_str()) < 1 || atoi(p["mqttPort"].c_str()) > 65535)) return "MQTT port is not valid";
+  { Lock l; if (genie.cleaning()) return "Wait until cleaning has finished"; genie.allOff(); }
+  if (p["adminClear"] == "1") p["admin"] = "";
+  for (auto &s : SETTINGS) if (p.count(s.key)) prefs.putString(s.key, p[s.key].c_str());
+  restartAt = millis() + 1000;
+  return "";
+}
+
+static void handle() {
+  if (!allowed()) return web.requestAuthentication(DIGEST_AUTH, "CatGenie");
+  bool post = web.method() == HTTP_POST;
+  std::string path = web.uri().c_str(), body = post ? web.arg("plain").c_str() : "";
+  if (post && !postAllowed()) return reply(apiResult("Request refused"));
+  if (path == "/api/system") { if (post) reply(apiResult(systemSet(parseForm(body)))); else systemGet(); return; }
+  Reply r;
+  bool found;
+  { Lock l; found = apiHandle(genie, post, path, body, r); }
+  if (found) return reply(r);
+  if (path == "/") path = "/index.html";
+  for (int i = 0; i < ASSET_COUNT; i++)
+    if (path == ASSETS[i].path) {
+      web.sendHeader("Content-Encoding", "gzip");
+      web.sendHeader("Cache-Control", "no-cache");
+      return web.send_P(200, ASSETS[i].type, (const char *)ASSETS[i].data, ASSETS[i].size);
+    }
+  web.send(404, "text/plain", "Not found");
+}
+
+static void uploadChunk() {
+  HTTPUpload &u = web.upload();
+  if (u.status == UPLOAD_FILE_START) {
+    updateOk = false;
+    if (!allowed() || !postAllowed()) return;
+    { Lock l; if (genie.cleaning()) return; genie.allOff(); }
+    updateOk = Update.begin(UPDATE_SIZE_UNKNOWN);
+  } else if (u.status == UPLOAD_FILE_WRITE) {
+    if (updateOk && Update.write(u.buf, u.currentSize) != u.currentSize) { updateOk = false; Update.abort(); }
+  } else if (u.status == UPLOAD_FILE_END) {
+    if (updateOk) updateOk = Update.end(true);
+  } else if (u.status == UPLOAD_FILE_ABORTED) {
+    if (updateOk) Update.abort();
+    updateOk = false;
+  }
+}
+static void uploadDone() {
+  if (!allowed()) return web.requestAuthentication(DIGEST_AUTH, "CatGenie");
+  if (updateOk) restartAt = millis() + 1000;
+  reply(apiResult(updateOk ? "" : "Update failed. Check the file, and that no cleaning is running."));
+}
+
+static void mqttMessage(char *, uint8_t *data, unsigned len) {
+  Lock l;
+  genie.mqttCommand(std::string((char *)data, len));
+}
+
+static void mqttLoop() {
+  static uint32_t lastTry = 0, lastSent = 0, lastChange = 0;
+  if (!mqttHost.length() || WiFi.status() != WL_CONNECTED) return;
+  if (!mqtt.connected()) {
+    if (lastTry && millis() - lastTry < 30000) return;
+    lastTry = millis();
+    auto user = setting("mqttUser"), pass = setting("mqttPass");
+    String id = "catgenie-" + String((uint32_t)ESP.getEfuseMac(), HEX);
+    if (!(user.length() ? mqtt.connect(id.c_str(), user.c_str(), pass.c_str()) : mqtt.connect(id.c_str()))) return;
+    mqtt.subscribe(mqttSub.c_str());
+    lastSent = 0;
+  }
+  mqtt.loop();
+  std::string msg;
+  {
+    Lock l;
+    if (lastSent && genie.changes == lastChange && millis() - lastSent < 60000) return;
+    lastChange = genie.changes;
+    msg = genie.mqttState();
+  }
+  lastSent = millis();
+  mqtt.publish(mqttPub.c_str(), msg.c_str());
+}
+
+// A private setup network appears when there is no Wi-Fi configured, or none for 3 minutes.
+// Its random password is stored on the board and printed on the serial port.
+static void wifiLoop() {
+  static uint32_t lastOk = 0;
+  bool configured = setting("ssid").length(), up = WiFi.status() == WL_CONNECTED;
+  if (up) lastOk = millis();
+  if (!apOn && !up && (!configured || millis() - lastOk > 180000)) {
+    if (!prefs.isKey("apPass")) {
+      static const char CHARS[] = "abcdefghjkmnpqrstuvwxyz23456789";
+      String p;
+      for (int i = 0; i < 10; i++) p += CHARS[esp_random() % (sizeof CHARS - 1)];
+      prefs.putString("apPass", p);
+    }
+    WiFi.mode(configured ? WIFI_AP_STA : WIFI_AP);
+    WiFi.softAP("CatGenie-Setup", prefs.getString("apPass").c_str());
+    apOn = true;
+    Serial.printf("\nSetup network: CatGenie-Setup  password: %s  page: http://192.168.4.1\n", prefs.getString("apPass").c_str());
+  } else if (apOn && up) {
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_STA);
+    apOn = false;
+  }
+}
+
+void setup() {
+  hal.relaysOff();                                   // before anything else
+  Serial.begin(115200);
+  hal.begin();
+  if (!LittleFS.begin(true)) Serial.println("Storage failed, using built-in settings");
+  prefs.begin("system");
+  genieMutex = xSemaphoreCreateMutex();
+  genie.begin(millis());
+  esp_task_wdt_init(8, true);
+  xTaskCreatePinnedToCore(controlTask, "control", 12288, nullptr, 5, nullptr, 1);
+
+  adminPw = setting("admin");
+  mqttHost = setting("mqttHost"); mqttSub = setting("mqttSub"); mqttPub = setting("mqttPub");
+  WiFi.persistent(false);
+  WiFi.setHostname("catgenie");
+  WiFi.setAutoReconnect(true);
+  if (setting("ssid").length()) {
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(setting("ssid").c_str(), setting("pass").c_str());
+  }
+  wifiLoop();
+  MDNS.begin("catgenie");
+  MDNS.addService("http", "tcp", 80);
+  configTzTime(setting("tz").c_str(), "pool.ntp.org", "time.nist.gov");
+
+  mqtt.setBufferSize(256);
+  mqtt.setSocketTimeout(3);
+  mqtt.setServer(mqttHost.c_str(), setting("mqttPort").toInt());
+  mqtt.setCallback(mqttMessage);
+
+  static const char *HEADERS[] = {"X-CatGenie"};
+  web.collectHeaders(HEADERS, 1);
+  web.on("/api/update", HTTP_POST, uploadDone, uploadChunk);
+  web.onNotFound(handle);
+  web.begin();
+}
+
+void loop() {
+  wifiLoop();
+  web.handleClient();
+  mqttLoop();
+  if (restartAt && (int32_t)(millis() - restartAt) >= 0) { { Lock l; genie.allOff(); } ESP.restart(); }
+  delay(2);
+}
