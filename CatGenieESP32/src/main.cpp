@@ -140,6 +140,9 @@ struct Lock {
   ~Lock() { xSemaphoreGive(genieMutex); }
 };
 
+static volatile bool apOn = false;                   // the setup network is showing
+
+// Status light: solid while all is well, flashing when something needs attention.
 static void panel() {
   static uint32_t pressed = 0, beepUntil = 0;
   static bool down = false, wasCleaning = false;
@@ -158,7 +161,8 @@ static void panel() {
   wasCleaning = genie.cleaning();
   lastErr = e;
   digitalWrite(PIN_BUZZER, (int32_t)(beepUntil - t) > 0);
-  digitalWrite(PIN_STATUS_LED, !(e ? t / 500 % 2 : genie.cleaning()));
+  bool attention = e || apOn;
+  digitalWrite(PIN_STATUS_LED, attention && t / 500 % 2);  // LOW = lit
 }
 
 // Cleaning runs in its own task, so a slow network can never delay it. If the task
@@ -187,7 +191,7 @@ static WebServer web(80);
 static WiFiClient net;
 static PubSubClient mqtt(net);
 static String adminPw, mqttHost, mqttSub, mqttPub;
-static bool apOn = false, updateOk = false;
+static bool updateOk = false;
 static uint32_t restartAt = 0;
 static volatile time_t lastSync = 0;                 // when an internet time server last set the clock
 

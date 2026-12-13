@@ -30,6 +30,7 @@ Wiring is in [docs/WIRING.md](docs/WIRING.md). Read it before connecting anythin
 - One stage (scoop, wash or dry) can be run alone. A lone wash ends by emptying the bowl; lone drying pumps first and adds no soap.
 - The page shows timers for every stage, step and part, and warns when filling or draining is slow, or when the program stops moving. It cannot sense whether the motors really turn.
 - For testing, the cat sensor can be ignored for an hour. Only manual starts work meanwhile.
+- The red light on the board is solid while all is well and flashes when something needs attention: an error, the restart to confirm, a dirty water sensor, or the setup network showing.
 - The front panel is replaced by the web page, plus one optional start/stop button and buzzer.
 - RS485 sync between several CatGenies is not included. Use the lock over MQTT instead.
 - The clock comes from the internet (NTP: pool.ntp.org, Cloudflare, NIST). Until it is set, quiet hours are ignored.
