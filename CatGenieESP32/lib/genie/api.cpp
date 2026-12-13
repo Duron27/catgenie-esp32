@@ -12,6 +12,7 @@ static std::string command(Genie &g, Params &p) {
   auto &c = p["do"];
   bool on = p["on"] == "1";
   if (c == "start") return g.start(atoi(p["list"].c_str()));
+  if (c == "stage") return g.startStage(atoi(p["stage"].c_str()), atoi(p["minutes"].c_str()));
   if (c == "stop") return g.stop();
   if (c == "off") { g.allOff(); return ""; }
   if (c == "clear") { g.clearError(); return ""; }
@@ -19,6 +20,7 @@ static std::string command(Genie &g, Params &p) {
   if (c == "select") return g.setSelected(atoi(p["list"].c_str()));
   if (c == "lock") return g.setLocked(on);
   if (c == "childlock") return g.setChildLock(on);
+  if (c == "ignorecat") { g.setIgnoreCat(on); return ""; }
   if (c == "service") return g.setService(on);
   if (c == "output") return g.serviceOutput(p["name"], p["action"]);
   return "Unknown command";

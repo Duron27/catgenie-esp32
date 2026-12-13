@@ -34,3 +34,6 @@ constexpr int MAX_TASKS = 390;
 constexpr int TASKLISTS = 5;
 
 Tasklist parseTasklist(const std::string &text);
+
+// One stage of a program, safe to run alone: 1 scoop, 2 wash, 3 dry.
+Tasklist cutStage(const Tasklist &full, int stage);

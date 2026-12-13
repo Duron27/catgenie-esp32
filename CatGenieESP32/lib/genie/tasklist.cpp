@@ -125,3 +125,37 @@ Tasklist parseTasklist(const std::string &text) {
   if (!why.empty()) { out.error = "Unsafe program: " + why; out.tasks.clear(); }
   return out;
 }
+
+Tasklist cutStage(const Tasklist &full, int stage) {
+  Tasklist out;
+  out.id = full.id;
+  auto &all = full.tasks;
+  const size_t n = all.size();
+  size_t wash = n, lastWater = 0, dry = n;
+  for (size_t i = 0; i < n; i++)
+    if (all[i].op == Op::WaterOn) { if (wash == n) wash = i; lastWater = i; }
+  for (size_t i = lastWater; i < n && dry == n; i++) if (all[i].op == Op::DryerOn) dry = i;
+  if (wash == n) wash = dry;
+  size_t from = stage == 1 ? 0 : stage == 2 ? wash : dry, to = stage == 1 ? wash : stage == 2 ? dry : n;
+  if (stage < 1 || stage > 3 || from >= to) { out.error = "this program has no such stage"; return out; }
+
+  // Keep the bowl turning the way it was when the stage begins.
+  Op bowl = Op::BowlStop;
+  for (size_t i = 0; i < from; i++)
+    if (all[i].op == Op::BowlStop || all[i].op == Op::BowlCcw || all[i].op == Op::BowlCw) bowl = all[i].op;
+  if (from) out.tasks.push_back({bowl, 0});
+
+  const Task drained[] = {{Op::DrainOn, 0}, {Op::Wait, 650}, {Op::WaitFree, 10}, {Op::DrainOff, 0}};
+  // Never heat a bowl that still holds water.
+  if (stage == 3) out.tasks.insert(out.tasks.end(), drained, drained + 4);
+  for (size_t i = from; i < to; i++) {
+    // Extra drying follows a normal cleaning, which has already added its soap.
+    if (stage == 3 && all[i].op == Op::DoseOn) continue;
+    out.tasks.push_back(all[i]);
+  }
+  // The full program is still pumping when the dryer starts, so finish that here.
+  if (stage == 2) out.tasks.insert(out.tasks.end(), drained, drained + 4);
+  out.error = checkLimits(out.tasks);
+  if (!out.error.empty()) out.tasks.clear();
+  return out;
+}

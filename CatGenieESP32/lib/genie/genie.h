@@ -50,6 +50,8 @@ public:
 
   // Each returns "" when accepted or a reason when refused.
   std::string start(int tasklist);              // 0 = the selected tasklist
+  // One stage of program 1: 1 scoop, 2 wash, 3 dry. minutes shortens drying, 0 = all of it.
+  std::string startStage(int stage, int minutes);
   std::string stop();                           // stop and raise the scoop arm
   void allOff();                                // stop everything at once
   std::string setAuto(bool on);
@@ -58,6 +60,7 @@ public:
   std::string serviceOutput(const std::string &what, const std::string &action);
   std::string setLocked(bool on);
   std::string setChildLock(bool on);
+  void setIgnoreCat(bool on);                   // for testing: manual starts only, ends by itself
   void setError(int e);
   void clearError();
   std::string setConfig(const Params &p);
@@ -89,12 +92,20 @@ private:
   size_t ptr = 0;
   int state = 0;                                // 0 idle, 1 scooping, 2 washing, 3 drying
   int savedState = 0, running = 0;
+  int stage = 0;                                // running only this stage, 0 = whole program
+  uint32_t ranT = 0, limitT = 0;                // tenths of a second, limit 0 = none
+  bool cleanAfter = false;                      // a full cleaning was due when the stage started
+  int idleBefore = 0;
   int waitT = 0;                                // tenths of a second
+  // Progress for the web page, in tenths of a second.
+  uint32_t phaseT[4] = {}, stepT = 0, stepMax = 0;
+  uint32_t drainT = 0;                          // pump time since water was last let in
   int waitWater = 0;                            // 1 covered, 2 free
 
   bool autoMode = false, locked = false, childLock = false, service = false, pending = false;
   int selected = 1, err = ERR_POWER_UP;
   int lockedS = 0, upS = 0, idleS = 0, dirtyS = 0, dryerS = 0;
+  int ignoreS = 0;                              // seconds left of ignoring the cat sensor, never saved
   int startIn = 0;                              // seconds until automatic start
   bool catIn = false, catNow = false, catEver = false;
   uint32_t catSince = 0, catLast = 0, catEdge = 0;
@@ -110,7 +121,14 @@ private:
   void finish(int e);
   void rememberState();
   std::string launch(int tasklist);
+  void run(const Tasklist &p, int tasklist, int firstState);
+  void stageDone();
+  void raiseArm();
+  std::string notReady() const;
   bool quietTime();
+  // The pump has run for a minute and the bowl still is not empty. Only a warning:
+  // the program decides when to give up.
+  bool slowDrain() const { return state && drainT >= 600 && water > cfg.sensFree; }
   bool catRecent() const { return catEver && now - catLast < 60000; }
   int remaining() const;
   void changed() { changes++; }

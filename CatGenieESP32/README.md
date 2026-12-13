@@ -2,7 +2,7 @@
 
 A port of MyCATControl (Arduino MKR1000) with a new web page. It uses the original cleaning programs unchanged.
 
-**Status:** tested against a simulated machine. Not yet run on a real board or a real CatGenie.
+**Status:** tested against a simulated machine. Runs on a real board; not yet connected to a real CatGenie.
 
 ## Try it without hardware
 
@@ -27,9 +27,12 @@ Wiring is in [docs/WIRING.md](docs/WIRING.md). Read it before connecting anythin
 - Every output is switched off at the end of a program, on any error, and at start-up. If the control code hangs, a watchdog restarts the board.
 - Water is cut after 120 s and the dryer after 30 min, whatever the program says. Programs that would exceed this are refused.
 - Cleaning never starts within a minute of the cat being seen. An unplugged cat sensor reads as "cat present", so cleaning stays blocked.
+- One stage (scoop, wash or dry) can be run alone. A lone wash ends by emptying the bowl; lone drying pumps first and adds no soap.
+- The page shows timers for every stage, step and part, and warns when filling or draining is slow, or when the program stops moving. It cannot sense whether the motors really turn.
+- For testing, the cat sensor can be ignored for an hour. Only manual starts work meanwhile.
 - The front panel is replaced by the web page, plus one optional start/stop button and buzzer.
 - RS485 sync between several CatGenies is not included. Use the lock over MQTT instead.
-- The clock comes from the internet (NTP). Until it is set, quiet hours are ignored.
+- The clock comes from the internet (NTP: pool.ntp.org, Cloudflare, NIST). Until it is set, quiet hours are ignored.
 - MQTT messages keep the original format. `CATProgram@5` is automatic, `1` to `4` select that program.
 - The cat sensor is not watched during a cleaning cycle, as in the original.
 

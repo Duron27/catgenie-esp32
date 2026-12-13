@@ -168,6 +168,10 @@ void Genie::tick100() {
     }
 
   if (!state) return;
+  phaseT[state]++;
+  stepT++;
+  if (limitT && ++ranT >= limitT) { stageDone(); raiseArm(); return; }
+  if (out[OUT_WATER]) drainT = 0; else if (out[OUT_DRAIN]) drainT++;
   water = hal.waterSensor();
   if (waitT > 0) waitT--;
   if (waitWater == 1 && (water > cfg.sensFull || (cfg.valveCheck && !hal.waterValveOn()))) waitWater = waitT = 0;
@@ -175,7 +179,7 @@ void Genie::tick100() {
   else if (waitWater && !waitT) return finish(waitWater == 1 ? ERR_FILL : ERR_DRAIN);
 
   while (state && !waitT && !waitWater) {
-    if (++ptr >= prog.tasks.size()) return finish(0);
+    if (++ptr >= prog.tasks.size()) return stage ? stageDone() : finish(0);
     exec(prog.tasks[ptr]);
   }
 }
@@ -185,6 +189,7 @@ void Genie::tick1s() {
   if (out[OUT_DRYER]) {
     if (++dryerS >= 2 && cfg.fuseCheck && !hal.dryerOk()) return setError(ERR_DRYER_FUSE);
   }
+  if (ignoreS && !--ignoreS) changed();
   if (locked && ++lockedS > 3600) setLocked(false);
   if (state || service) { dirtyS = 0; return; }
 
@@ -194,7 +199,7 @@ void Genie::tick1s() {
   if (err == ERR_POWER_UP && ++upS >= 180) {
     // Nobody confirmed the restart: go back to automatic, resuming an interrupted wash.
     int resume = savedState >= 2 ? cfg.powerTask : savedState == 1 ? cfg.catTask : 0;
-    if (resume && cfg.powerTask && (catRecent() || quietTime())) return;      // wait until the cat has gone
+    if (resume && cfg.powerTask && (ignoreS || catRecent() || quietTime())) return;      // wait until the cat has gone
     autoMode = true;
     err = 0;
     idleS = 0;
@@ -215,7 +220,8 @@ void Genie::tick1s() {
 
   if (cfg.forceHours && !startIn && !pending && idleS >= cfg.forceHours * 3600) { startIn = 60; changed(); }
   if (startIn && --startIn == 0) pending = true;
-  if (pending && !locked && !quietTime() && !catRecent()) { pending = false; launch(cfg.catTask); }
+  // Nothing starts by itself while the cat sensor is being ignored.
+  if (pending && !ignoreS && !locked && !quietTime() && !catRecent()) { pending = false; launch(cfg.catTask); }
 }
 
 bool Genie::quietTime() {
@@ -228,6 +234,7 @@ bool Genie::quietTime() {
 // ---------------------------------------------------------------- cleaning program
 
 void Genie::exec(const Task &t) {
+  if (t.arg) { stepT = 0; stepMax = t.arg; }
   switch (t.op) {
     case Op::Wait: waitT = t.arg; break;
     case Op::BowlStop: motor(OUT_BOWL, OUT_BOWL_DIR, 0); break;
@@ -254,25 +261,43 @@ void Genie::exec(const Task &t) {
 std::string Genie::launch(int slot) {
   auto p = parseTasklist(tasklistText(slot));
   if (!p.error.empty()) { setError(ERR_TASK_INVALID); return "Tasklist " + std::to_string(slot) + ": " + p.error; }
+  run(p, slot, 1);
+  return "";
+}
+
+void Genie::run(const Tasklist &p, int slot, int firstState) {
   everythingOff();
   prog = p;
   running = slot;
+  stage = 0;
+  ranT = limitT = 0;
   ptr = 0;
   waitT = waitWater = 0;
-  state = 1;
+  stepT = stepMax = drainT = 0;
+  for (auto &p : phaseT) p = 0;
+  state = firstState;
   startIn = 0;
   pending = catIn = false;
   err = 0;
   rememberState();
   changed();
   exec(prog.tasks[0]);
-  return "";
+}
+
+// A single stage does not count as a cleaning, so one that was due still happens.
+void Genie::stageDone() {
+  int idle = idleBefore + (phaseT[1] + phaseT[2] + phaseT[3]) / 10;
+  bool due = cleanAfter && autoMode;
+  finish(0);
+  idleS = idle;
+  if (due) startIn = cfg.delayMin * 60;
+  changed();
 }
 
 void Genie::finish(int e) {
   everythingOff();
   state = waitT = waitWater = 0;
-  running = 0;
+  running = stage = 0;
   startIn = 0;
   pending = catIn = false;
   idleS = 0;
@@ -286,32 +311,58 @@ int Genie::remaining() const {
   uint32_t t = waitWater ? 0 : waitT;
   for (size_t i = ptr + 1; i < prog.tasks.size(); i++)
     if (prog.tasks[i].op == Op::Wait) t += prog.tasks[i].arg;
+  if (limitT && t > limitT - ranT) t = limitT - ranT;
   return (int)(t / 10);
 }
 
 // ---------------------------------------------------------------- commands
 
-std::string Genie::start(int slot) {
-  if (slot < 0 || slot > TASKLISTS) return "No such tasklist";
+std::string Genie::notReady() const {
   if (service) return "Leave service mode first";
   if (state) return "Already cleaning";
   if (err == ERR_POWER_UP) return "Confirm the restart first";
   if (err > ERR_SENSOR_DIRTY) return "Clear the error first";
   if (locked) return "Cleaning is locked";
-  if (catRecent()) return "A cat was seen in the last minute";
-  return launch(slot ? slot : selected);
+  if (catRecent() && !ignoreS) return "A cat was seen in the last minute";
+  return "";
 }
+
+std::string Genie::start(int slot) {
+  if (slot < 0 || slot > TASKLISTS) return "No such tasklist";
+  auto why = notReady();
+  return why.empty() ? launch(slot ? slot : selected) : why;
+}
+
+std::string Genie::startStage(int n, int minutes) {
+  if (n < 1 || n > 3) return "No such stage";
+  if (minutes < 0 || minutes > 30) return "Drying time must be 0 to 30 minutes";
+  auto why = notReady();
+  if (!why.empty()) return why;
+  auto p = parseTasklist(tasklistText(1));
+  if (p.error.empty()) p = cutStage(p, n);
+  if (!p.error.empty()) return "Cannot run this stage: " + p.error;
+  bool due = pending || startIn;
+  int idle = idleS;
+  run(p, 1, n);
+  stage = n;
+  cleanAfter = due;
+  idleBefore = idle;
+  if (n == 3 && minutes) limitT = minutes * 600 + 660;   // after the pumping at the start
+  return "";
+}
+
+void Genie::raiseArm() { motor(OUT_SCOOP, OUT_SCOOP_DIR, 1, 20); }
 
 std::string Genie::stop() {
   if (!state) return "Not cleaning";
   finish(0);
-  motor(OUT_SCOOP, OUT_SCOOP_DIR, 1, 20);          // raise the arm, as the original does
+  raiseArm();                                      // as the original does
   return "";
 }
 
 void Genie::allOff() {
   if (state) finish(0); else everythingOff();
-  startIn = 0;
+  startIn = ignoreS = 0;
   pending = autoMode = false;
   changed();
 }
@@ -381,6 +432,11 @@ std::string Genie::setChildLock(bool on) {
   childLock = on;
   changed();
   return "";
+}
+
+void Genie::setIgnoreCat(bool on) {
+  ignoreS = on ? 3600 : 0;
+  changed();
 }
 
 void Genie::setError(int e) {
@@ -472,19 +528,32 @@ void Genie::mqttCommand(const std::string &m) {
     int n = atoi(val.c_str());
     if (val == "5") setAuto(true);
     else if (val == "0" || (n >= 1 && n <= 4)) { if (setAuto(false).empty()) setSelected(n ? n : 1); }
-  } else if (key == "CATStartCleaning") { if (on) start(0); }
+  } else if (key == "CATStartCleaning") { if (on && !ignoreS) start(0); }
   changed();
 }
 
 std::string Genie::statusJson() {
   auto b = [](bool v) { return std::string(v ? "true" : "false"); };
   std::string s = "{\"state\":" + std::to_string(state) + ",\"running\":" + std::to_string(running) +
-    ",\"remaining\":" + std::to_string(remaining()) + ",\"total\":" + std::to_string(state ? prog.seconds() : 0) +
+    ",\"remaining\":" + std::to_string(remaining()) + ",\"total\":" + std::to_string(!state ? 0 : limitT && limitT / 10 < prog.seconds() ? limitT / 10 : prog.seconds()) +
     ",\"error\":" + std::to_string(err) + ",\"auto\":" + b(autoMode) + ",\"selected\":" + std::to_string(selected) +
     ",\"locked\":" + b(locked) + ",\"childLock\":" + b(childLock) + ",\"service\":" + b(service) +
     ",\"pending\":" + b(pending) + ",\"startIn\":" + std::to_string(startIn) + ",\"quiet\":" + b(quietTime()) +
-    ",\"cat\":" + b(catNow) + ",\"catRecent\":" + b(catRecent()) + ",\"water\":" + std::to_string(water) +
+    ",\"cat\":" + b(catNow) + ",\"catRecent\":" + b(catRecent()) + ",\"ignoreCat\":" + std::to_string(ignoreS) + ",\"water\":" + std::to_string(water) +
     ",\"idle\":" + std::to_string(idleS) + ",\"clock\":" + std::to_string(hal.minuteOfDay()) + ",\"out\":{";
   for (int i = 0; i < OUT_COUNT; i++) s += (i ? ",\"" : "\"") + std::string(OUT_NAMES[i]) + "\":" + b(out[i]);
-  return s + "}}";
+  s += "},\"onFor\":{";                           // seconds each running part has been on
+  bool first = true;
+  for (int i = 0; i < OUT_COUNT; i++) if (out[i]) {
+    s += (first ? "\"" : ",\"") + std::string(OUT_NAMES[i]) + "\":" + std::to_string((now - outSince[i]) / 1000);
+    first = false;
+  }
+  s += "}";
+  if (state) {
+    s += ",\"stage\":" + std::to_string(stage) + ",\"phases\":[" + std::to_string(phaseT[1] / 10) + "," + std::to_string(phaseT[2] / 10) + "," + std::to_string(phaseT[3] / 10) +
+         "],\"step\":" + std::to_string(ptr + 1) + ",\"steps\":" + std::to_string(prog.tasks.size()) +
+         ",\"stepFor\":" + std::to_string(stepT / 10) + ",\"stepMax\":" + std::to_string((stepMax + 9) / 10) +
+         ",\"wait\":" + std::to_string(waitWater) + ",\"slowDrain\":" + b(slowDrain());
+  }
+  return s + "}";
 }

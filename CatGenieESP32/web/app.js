@@ -1,189 +1,609 @@
 'use strict';
 const $ = id => document.getElementById(id);
+const all = (q, r = document) => [...r.querySelectorAll(q)];
 const ERRORS = {
-  1: ['Water sensor needs cleaning', 'It reads high with an empty bowl. Wipe the sensor; this clears by itself.'],
-  2: ['Bowl did not fill correctly', 'Check that the water supply is on and that the bowl was empty to begin with.'],
-  3: ['Water did not drain', 'Check the drain hose and pump for a blockage.'],
-  4: ['Dryer fuse open', 'The dryer has no power through its thermal fuse. Let it cool and check it before trying again.'],
+  1: ['Water sensor needs cleaning', 'The water sensor reads high with an empty bowl. Wipe it, and this clears by itself.'],
+  2: ['The bowl did not fill', 'Check that the water supply is on and that the bowl was empty to begin with.'],
+  3: ['The water did not drain', 'Check the drain hose and pump for a blockage.'],
+  4: ['The dryer has no power', 'Its thermal fuse is open. Let it cool and check it before trying again.'],
   5: ['No program selected', 'Choose a program first.'],
-  6: ['Program is not valid', 'Open Programs and check or restore the program.'],
-  7: ['Safety time limit reached', 'The water or dryer stayed on too long and was switched off.'],
-  11: ['Stopped by hand', ''], 12: ['Error set over MQTT', ''],
-  99: ['Power was restored', 'Check the bowl, then continue. Automatic mode resumes by itself after 3 minutes.']
+  6: ['The program is not valid', 'Open Programs and check or restore it.'],
+  7: ['Safety limit reached', 'The water or dryer stayed on too long and was switched off.'],
+  11: ['Stopped by hand', 'Clear this when you are ready to clean again.'],
+  12: ['Stopped over MQTT', 'Your home automation reported an error.'],
+  99: ['Power was restored', 'Check the bowl, then continue. Automatic cleaning resumes by itself 3 minutes after start-up.']
 };
-const PHASES = ['', 'Scooping', 'Washing', 'Drying'];
-const NAMES = {water: 'water', dryer: 'dryer', drain: 'drain pump', bowl: 'bowl', scoop: 'scoop arm', dose: 'dosage pump'};
+const PROGRAMS = ['Full clean', 'Wash and dry', 'Dry only', 'Custom 1', 'Custom 2'];
+const NAMES = {water: 'Water', dryer: 'Dryer', drain: 'Drain pump', bowl: 'Bowl', scoop: 'Scoop arm', dose: 'Soap pump'};
 const PARTS = [
-  ['bowl', 'Bowl', '20 minutes', ['stop', 'ccw', 'cw'], ['Stop', 'Counter-clockwise', 'Clockwise']],
-  ['scoop', 'Scoop arm', '20 seconds', ['stop', 'up', 'down'], ['Stop', 'Up', 'Down']],
-  ['drain', 'Drain pump', '2 minutes', ['off', 'on'], ['Off', 'On']],
-  ['water', 'Water valve', '110 seconds', ['off', 'on'], ['Off', 'On']],
-  ['dose', 'Dosage pump', '10 seconds', ['off', 'on'], ['Off', 'On']],
-  ['dryer', 'Dryer', '15 minutes', ['off', 'on'], ['Off', 'On']]
+  ['bowl', '20 minutes', [['stop', 'Stop'], ['ccw', 'Left'], ['cw', 'Right']]],
+  ['scoop', '20 seconds', [['stop', 'Stop'], ['up', 'Up'], ['down', 'Down']]],
+  ['water', '110 seconds', [['off', 'Off'], ['on', 'On']]],
+  ['drain', '2 minutes', [['off', 'Off'], ['on', 'On']]],
+  ['dose', '10 seconds', [['off', 'Off'], ['on', 'On']]],
+  ['dryer', '15 minutes', [['off', 'Off'], ['on', 'On']]]
 ];
-let st = null, loadedSettings = false, toastTimer;
+const ZONES = [
+  ['Eastern (Toronto, New York)', 'EST5EDT,M3.2.0,M11.1.0'], ['Central (Winnipeg, Chicago)', 'CST6CDT,M3.2.0,M11.1.0'],
+  ['Mountain (Calgary, Denver)', 'MST7MDT,M3.2.0,M11.1.0'], ['Arizona', 'MST7'], ['Pacific (Vancouver, Los Angeles)', 'PST8PDT,M3.2.0,M11.1.0'],
+  ['Alaska', 'AKST9AKDT,M3.2.0,M11.1.0'], ['Hawaii', 'HST10'], ['Atlantic (Halifax)', 'AST4ADT,M3.2.0,M11.1.0'],
+  ["Newfoundland (St. John's)", 'NST3:30NDT,M3.2.0,M11.1.0'], ['UK and Ireland', 'GMT0BST,M3.5.0/1,M10.5.0'],
+  ['Central Europe', 'CET-1CEST,M3.5.0,M10.5.0/3'], ['Eastern Europe', 'EET-2EEST,M3.5.0/3,M10.5.0/4']
+];
+let st = null, cfg = null, sending = 0, restarting = 0, scoopDown = false, seenAt = 0, lastSum = -1, movedAt = 0, slot = 1, editing = false, toastTimer;
+const plans = {};                                    // parsed programs, by slot
+
+// ---------------------------------------------------------------- talking to the controller
 
 function toast(text) {
   $('toast').textContent = text; $('toast').hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 5000);
 }
 async function api(path, data) {
-  const o = data === undefined ? {} : {
-    method: 'POST', headers: {'X-CatGenie': '1'}, body: data instanceof FormData ? data : new URLSearchParams(data).toString()
-  };
-  if (o.body && !(data instanceof FormData)) o.headers['Content-Type'] = 'text/plain';
-  o.signal = AbortSignal.timeout(data instanceof FormData ? 180000 : 8000);
-  const r = await fetch('/api/' + path, o);
-  const j = await r.json().catch(() => ({}));
+  const o = {signal: AbortSignal.timeout(8000)};
+  if (data !== undefined) Object.assign(o, {method: 'POST', headers: {'X-CatGenie': '1', 'Content-Type': 'text/plain'}, body: new URLSearchParams(data).toString()});
+  const r = await fetch('/api/' + path, o), j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || 'Request failed (' + r.status + ')'), {answered: true});
   return j;
 }
 async function send(path, data, done) {
-  try { await api(path, data); if (done) toast(done); await refresh(); return true; }
-  catch (e) { toast(e.answered ? e.message : 'The controller did not answer.'); await refresh(); return false; }
+  let ok = true;
+  sending++;
+  try { await api(path, data); if (done) toast(done); }
+  catch (e) { ok = false; toast(e.answered ? e.message : 'The controller did not answer. Check that it has power.'); }
+  sending--;
+  await refresh();
+  return ok;
 }
-const cmd = (what, extra) => send('cmd', {do: what, ...extra});
-const mins = s => s >= 60 ? Math.ceil(s / 60) + ' min' : s + ' s';
-
-function show(s) {
-  const real = s.error > 1 && s.error < 99;
-  let head = 'Ready', text = s.auto ? 'Waiting for the cat.' : 'Automatic cleaning is off.';
-  if (s.state) { head = PHASES[s.state]; text = 'About ' + mins(s.remaining) + ' left, program ' + s.running + '.'; }
-  else if (s.error === 99) { head = 'Restarted'; text = ''; }
-  else if (real) { head = 'Stopped'; text = 'Nothing runs until the problem is cleared.'; }
-  else if (s.service) { head = 'Service mode'; text = 'Normal cleaning is paused.'; }
-  else if (s.pending) { head = 'Waiting to clean'; text = s.locked ? 'Cleaning is on hold.' : s.quiet ? 'Starts after quiet hours.' : 'Starts when the cat has gone.'; }
-  else if (s.startIn) { head = 'Cleaning soon'; text = 'Starts in ' + mins(s.startIn) + '.'; }
-  else if (s.cat) { head = 'Cat visiting'; text = 'Cleaning waits until the cat has gone.'; }
-  else if (s.locked) text = 'Cleaning is on hold.';
-  $('headline').textContent = head; $('detail').textContent = text;
-
-  const e = ERRORS[s.error];
-  $('alert').hidden = !s.error;
-  if (s.error) {
-    $('alertTitle').textContent = e ? e[0] : 'Error ' + s.error;
-    $('alertText').textContent = e ? e[1] : '';
-    $('clear').textContent = s.error === 99 ? 'Continue' : 'Clear';
-  }
-  const m = $('main');
-  m.textContent = s.state ? 'Stop cleaning' : 'Start cleaning';
-  m.disabled = !s.state && (real || s.error === 99 || s.service || s.locked || s.catRecent);
-  $('auto').checked = s.auto; $('lock').checked = s.locked; $('childlock').checked = s.childLock; $('serviceOn').checked = s.service;
-  $('auto').disabled = $('lock').disabled = $('childlock').disabled = s.service;
-  if (document.activeElement !== $('selected')) $('selected').value = s.selected;
-
-  $('progress').style.strokeDasharray = (s.total ? Math.min(100, 100 - 100 * s.remaining / s.total) : 0) + ' 100';
-  $('progress').style.opacity = s.state ? 1 : 0;
-  const level = s.water > 850 ? 120 : s.water > 580 ? 70 : 0;
-  $('waterFill').style.transform = 'translateY(' + (180 - level) + 'px)';
-  $('spin').setAttribute('class', s.out.bowl ? (s.out.bowlDir ? 'cw' : 'ccw') : '');
-  $('cat').textContent = s.cat ? 'Here now' : s.catRecent ? 'Left within the last minute' : 'Not seen';
-  $('water').textContent = s.water;
-  $('outs').textContent = Object.keys(NAMES).filter(k => s.out[k]).map(k => NAMES[k]).join(', ') || 'Nothing';
-  $('clock').textContent = s.clock < 0 ? 'Not set yet' : clock(s.clock);
-
-  for (const b of document.querySelectorAll('#parts button')) {
-    const {part, action} = b.dataset, on = s.out[part], dir = s.out[part + 'Dir'];
-    b.disabled = !s.service;
-    b.setAttribute('aria-pressed', action === 'stop' || action === 'off' ? !on : action === 'on' ? on : on && dir === (action === 'cw' || action === 'down'));
-  }
-}
-const clock = m => String(m / 60 | 0).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+const cmd = (what, extra, done) => send('cmd', {do: what, ...extra}, done);
 
 async function refresh() {
-  try { st = await api('status'); $('offline').hidden = true; show(st); }
-  catch (e) { $('offline').hidden = false; $('main').disabled = true; }
+  try {
+    const s = await api('status');
+    if (sending) return;                             // a newer answer is on its way
+    if (restarting && Date.now() > restarting) { restarting = 0; loadSettings(); }
+    if (!restarting) $('offline').hidden = true;
+    seenAt = Date.now();
+    const sum = s.state ? s.phases[0] + s.phases[1] + s.phases[2] : -1;
+    if (sum !== lastSum || !s.state) { lastSum = sum; movedAt = seenAt; }
+    show(st = s); showTimers();
+  } catch (e) {
+    $('offline').textContent = restarting ? 'Restarting. If you changed the Wi-Fi, reconnect to that network.' : 'Connection lost. Trying again…';
+    $('offline').hidden = false; $('main').disabled = true;
+  }
 }
 async function loop() { await refresh(); setTimeout(loop, document.hidden ? 10000 : 1500); }
+function expectRestart() { restarting = Date.now() + 4000; $('offline').textContent = 'Restarting…'; $('offline').hidden = false; }
 
+// ---------------------------------------------------------------- wording
+
+const localTime = m => ((m / 60 | 0) % 12 || 12) + ':' + String(m % 60).padStart(2, '0') + (m < 720 ? ' am' : ' pm');
+const timer = s => (s / 60 | 0) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+const mins = s => s >= 60 ? Math.ceil(s / 60) + ' min' : s + ' s';
+const levels = () => cfg || {sensService: 350, sensFree: 580, sensFull: 850};
+
+function describe(s) {                               // [mood, headline, detail]
+  if (s.state) {
+    const end = s.clock < 0 ? '' : ', done around ' + localTime((s.clock + Math.ceil(s.remaining / 60)) % 1440);
+    return [['', 'scoop', 'wash', 'dry'][s.state], ['', 'Scooping', 'Washing', 'Drying'][s.state], mins(s.remaining) + ' left' + end + '.'];
+  }
+  if (s.error > 1) { const e = ERRORS[s.error] || ['Error ' + s.error, '']; return [s.error === 99 ? 'idle' : 'bad', ...e]; }
+  if (s.service) return ['soon', 'Test mode', 'Normal cleaning is paused. Leave test mode on the Test page.'];
+  if (s.pending) return ['soon', 'Waiting to clean', s.locked ? 'Cleaning is on hold.' : s.quiet ? 'Starts after quiet hours.' : 'Starts once the cat has gone.'];
+  if (s.startIn) return ['soon', 'Cleaning soon', 'Starts in ' + mins(s.startIn) + '.'];
+  if (s.cat && !s.ignoreCat) return ['cat', 'Cat in the bowl', 'Cleaning waits until the cat has gone.'];
+  if (s.locked) return ['idle', 'On hold', 'Cleaning resumes within an hour, or when you release the hold.'];
+  return ['idle', 'Ready', s.auto ? 'Cleans by itself after the next visit.' : 'Automatic cleaning is off.'];
+}
+function whyNot(s) {
+  if (s.state || s.error > 1 || s.service) return '';
+  if (s.locked) return 'Release the hold to start.';
+  if (s.ignoreCat) return '';
+  if (s.cat) return 'An unplugged cat sensor also shows as a cat. You can ignore it on the Test page.';
+  return s.catRecent ? 'You can start a minute after the cat has left.' : '';
+}
+
+// ---------------------------------------------------------------- live view
+
+const flag = (id, on, name = 'on') => $(id).classList.toggle(name, !!on);
+function show(s) {
+  const [mood, head, text] = describe(s), o = s.out, bad = !s.state && s.error > 1;
+  $('stage').dataset.mood = mood;
+  if ($('headline').textContent !== head) $('headline').textContent = head;
+  $('detail').textContent = text; $('why').textContent = whyNot(s);
+  document.title = (s.state ? head + ', ' + mins(s.remaining) + ' left' : head) + ' - CatGenie';
+
+  const m = $('main');
+  m.textContent = s.state ? 'Stop cleaning' : s.error === 99 ? 'Continue' : bad ? 'Clear and go on' : 'Start cleaning';
+  m.disabled = !s.state && !bad && (s.service || s.locked || (s.catRecent && !s.ignoreCat));
+  $('pick').hidden = s.state || bad || s.service;
+  if (document.activeElement !== $('selected')) $('selected').value = s.selected;
+  $('run').hidden = !s.state;
+  $('progress').hidden = !s.state;
+  if (s.state) showRun(s);
+  $('ignore').checked = !!s.ignoreCat; $('ignoring').hidden = !s.ignoreCat;
+  $('ignoring').firstChild.textContent = 'The cat sensor is ignored for ' + mins(s.ignoreCat) + '. Check that the cat is not in the machine before you start anything.';
+  $('notice').hidden = s.error !== 1;
+  $('notice').firstChild.textContent = ERRORS[1][1];
+
+  for (const [id, v] of [['auto', s.auto], ['lock', s.locked], ['childlock', s.childLock], ['serviceOn', s.service]]) $(id).checked = v;
+  $('auto').disabled = s.service || s.error === 99; $('lock').disabled = $('childlock').disabled = s.service;
+  const left = cfg && cfg.forceHours && s.auto && !s.state ? Math.max(0, cfg.forceHours - s.idle / 3600) : 0;
+  $('single').hidden = !!s.state;
+  for (const b of all('[data-stage]')) b.disabled = s.error > 1 || s.service || s.locked || (s.catRecent && !s.ignoreCat);
+  $('autoNote').textContent = 'Cleans after the cat has left' + (left ? ', or in ' + (left > 1 ? Math.round(left) + ' hours' : 'under an hour') + ' at the latest' : '');
+
+  if (o.scoop) scoopDown = o.scoopDir; else if (!s.state && !s.service) scoopDown = false;
+  flag('arm', scoopDown, 'down'); flag('kitty', s.cat && !s.ignoreCat); flag('stream', o.water); flag('soap', o.dose); flag('drainpipe', o.drain); flag('heat', o.dryer);
+  $('litter').setAttribute('class', o.bowl ? (o.bowlDir ? 'cw' : 'ccw') : '');
+  const l = levels(), depth = s.water > l.sensFull ? 92 : s.water > l.sensFree ? 60 : 0;
+  $('waterFill').style.transform = 'translateY(' + (120 - depth) + 'px)';
+  const running = Object.keys(NAMES).filter(k => o[k]).map(k => NAMES[k]);
+  $('scene').setAttribute('aria-label', 'Cleaning bowl. ' + (running.length ? 'Running: ' + running.join(', ') : 'Nothing running'));
+
+  const cat = s.ignoreCat ? 'Sensor ignored' : s.cat ? 'Here now' : s.catRecent ? 'Just left' : 'Not seen';
+  $('cat').textContent = cat;
+  $('waterWord').textContent = (s.water > l.sensFull ? 'Full' : s.water > l.sensFree ? 'Part full' : s.water > l.sensService ? 'Unclear' : 'Empty') + ' (' + s.water + ')';
+  $('waterLive').textContent = s.water;
+  $('outs').textContent = running.join(', ') || 'Nothing';
+  $('clock').textContent = s.clock < 0 ? 'Waiting for internet time' : localTime(s.clock);
+  $('quietClock').textContent = s.clock < 0 ? 'They are ignored until the clock is set.' : 'It is ' + localTime(s.clock) + ' now.';
+  for (const g of all('.gauge')) drawGauge(g, s.water);
+
+  $('serviceRead').textContent = 'Cat: ' + cat.toLowerCase() + '. Water sensor: ' + s.water + '.';
+  if (window.flowLive) flowLive(s);
+  for (const b of all('#parts button')) {
+    const {part, action} = b.dataset, on = o[part], dir = o[part + 'Dir'];
+    b.disabled = !s.service;
+    b.setAttribute('aria-pressed', action === 'stop' || action === 'off' ? !on : action === 'on' ? on : on && dir === (action === 'cw' || action === 'down'));
+    b.closest('.part').classList.toggle('live', on);
+  }
+}
+function drawGauge(g, value) {
+  const l = levels(), key = [l.sensService, l.sensFree, l.sensFull].join();
+  if (g.dataset.key !== key) {
+    g.dataset.key = key;
+    g.innerHTML = '<i></i>' + [['sensService', 'Dirty'], ['sensFree', 'Empty'], ['sensFull', 'Full']]
+      .map(([k, t]) => '<b style="left:' + l[k] / 10.23 + '%"><span>' + t + '</span></b>').join('');
+  }
+  g.firstChild.style.width = Math.min(100, value / 10.23) + '%';
+}
+function showRun(s) {
+  $('track').firstChild.style.width = (s.total ? Math.min(100, 100 - 100 * s.remaining / s.total) : 0) + '%';
+  const li = all('#phases li'), p = plans[s.running];
+  li.forEach((x, i) => x.classList.toggle('on', i + 1 === s.state));
+  if (!p) { getPlan(s.running); return; }
+  if (!p.total) return;
+  if (s.stage) { li.forEach((x, i) => x.hidden = i + 1 !== s.stage); return; }
+  // Each label is as wide as its phase, so it lines up with the bar.
+  const dry = p.dry ?? p.total, wash = Math.min(p.wash ?? dry, dry);
+  [wash, dry - wash, p.total - dry].forEach((t, i) => { li[i].hidden = !t; li[i].style.flexGrow = t / p.total * 10; });
+}
+const STAGES = ['Scoop', 'Wash', 'Dry'];
+function planned(s) {                                // seconds each stage should take
+  if (s.stage) return STAGES.map((x, i) => i + 1 === s.stage ? s.total : 0);
+  const p = plans[s.running];
+  if (!p || !p.total) return null;
+  const dry = p.dry ?? p.total, wash = Math.min(p.wash ?? dry, dry);
+  return [wash, dry - wash, p.total - dry];
+}
+function stepName(s) {
+  const o = s.out, d = [];
+  if (s.wait === 1) return 'Filling with water';
+  if (s.wait === 2) return 'Checking that the bowl is empty';
+  if (o.water) d.push('water running');
+  if (o.drain) d.push('draining');
+  if (o.dose) d.push('adding soap');
+  if (o.scoop) d.push(o.scoopDir ? 'arm going down' : 'arm going up');
+  if (o.dryer && !d.length) d.push('drying');
+  if (o.bowl && d.length < 2) d.push(o.bowlDir ? 'bowl turning right' : 'bowl turning left');
+  const t = d.join(', ') || 'pausing';
+  return t[0].toUpperCase() + t.slice(1);
+}
+function health(s) {
+  const quiet = (Date.now() - seenAt) / 1000;
+  if (quiet > (document.hidden ? 25 : 8)) return ['stuck', 'No answer from the controller for ' + timer(quiet) + '. It cannot be followed right now.'];
+  if (seenAt - movedAt > 8000) return ['stuck', 'Stuck. The program has not moved for ' + timer((Date.now() - movedAt) / 1000) + '. Press All off.'];
+  if (s.slowDrain) return ['slow', 'Draining slowly. The pump has run for over a minute and there is still water in the bowl. Check the drain hose.'];
+  if (s.wait === 1 && s.stepFor > s.stepMax * .75) return ['slow', 'Filling slowly. Cleaning stops if the bowl is not full in ' + Math.max(0, s.stepMax - s.stepFor) + ' s. Check the water supply.'];
+  return ['ok', 'Running normally, step ' + s.step + ' of ' + s.steps];
+}
+// Runs twice a second, so the timers count smoothly between answers.
+function showTimers() {
+  const s = st;
+  if (!s) return;
+  const extra = Math.min(3, (Date.now() - seenAt) / 1000);
+  for (const e of all('.partFor')) { const t = s.onFor[e.dataset.part]; e.textContent = t === undefined ? e.dataset.limit : 'On for ' + timer(t + extra); }
+  if (!s.state) return;
+  const plan = planned(s), [level, text] = health(s);
+  if ($('health').textContent !== text) $('health').textContent = text;
+  $('health').className = level; $('progress').className = 'card ' + level;
+  $('stages').innerHTML = STAGES.map((name, i) => {
+    const on = i + 1 === s.state, t = s.phases[i], skip = !t && !on && (s.stage || i + 1 < s.state || (plan && !plan[i]));
+    const about = plan && plan[i] ? timer(plan[i]) : '';
+    return '<li class="' + (on ? 'on' : t ? 'done' : '') + '"><span>' + name + '</span><span>' +
+      (skip ? 'Skipped' : on ? timer(t + extra) + (about && ' of up to ' + about) : t ? 'Done in ' + timer(t) : about ? 'Next, up to ' + about : 'Next') + '</span></li>';
+  }).join('');
+  const now = Math.min(s.stepMax, s.stepFor + extra);
+  $('step').textContent = stepName(s);
+  $('stepTime').textContent = timer(now) + (s.wait === 1 ? ' of at most ' : ' of ') + timer(s.stepMax);
+  $('stepBar').firstChild.style.width = (s.stepMax ? 100 * now / s.stepMax : 0) + '%';
+  $('partTimes').innerHTML = Object.keys(NAMES).filter(k => s.onFor[k] !== undefined)
+    .map(k => '<li><span>' + NAMES[k] + '</span><span>On for ' + timer(s.onFor[k] + extra) + '</span></li>').join('');
+}
+async function getPlan(n) {
+  if (plans[n]) return;
+  plans[n] = {};
+  try { plans[n] = parse((await api('tasklist/' + n)).text); } catch (e) { delete plans[n]; }
+}
+
+// ---------------------------------------------------------------- programs
+
+// Only for drawing. The controller does the real check when a program is saved.
+function parse(text) {
+  const WORDS = {scopper: 'scoop', bowl: 'bowl', water: 'water', dospump: 'dose', drainpump: 'drain', dryer: 'dryer'};
+  const bars = [], open = {};
+  let t = 0, wash = null, dry = null;
+  const close = k => { if (open[k] && t > open[k].from) bars.push({...open[k], to: t}); delete open[k]; };
+  for (const line of text.split('\n')) {
+    const [a, b, c] = line.trim().split(/\s+/), k = WORDS[a];
+    if (a === 'tasklist' && b === 'end') break;
+    if (a === 'wait') t += +b || 0;
+    else if (a === 'water' && (b === 'waitin' || b === 'waitout')) t += +c || 0;
+    else if (k && b !== 'is') {
+      close(k);
+      if (b !== 'stop') open[k] = {k, from: t, alt: b === 'cw' || b === 'down'};
+      if (k === 'water' && b === 'on') wash ??= t;
+      if (k === 'dryer' && b === 'on') dry ??= t;
+    }
+  }
+  Object.keys(open).forEach(close);
+  return {bars, total: t, wash, dry};
+}
+function drawChart(p) {
+  if (!p.total) { $('chart').innerHTML = '<p>Nothing to show yet.</p>'; return; }
+  const step = [60, 120, 300, 600, 1200].find(x => p.total / x <= 8) || 3600, pc = x => (100 * x / p.total).toFixed(2) + '%';
+  const COLORS = {scoop: '#7d76e0', bowl: '#8593a3', water: '#3ea6ff', dose: '#35b59b', drain: '#2f78c4', dryer: '#f0813a'};
+  const LANES = [['scoop', 'Scoop arm'], ['bowl', 'Bowl'], ['water', 'Water'], ['dose', 'Soap'], ['drain', 'Drain'], ['dryer', 'Dryer']];
+  let h = '';
+  for (const [k, name] of LANES) {
+    const two = k === 'scoop' || k === 'bowl', bars = p.bars.filter(b => b.k === k);
+    h += '<div class="lane"><span>' + name + '</span><div class="bars" style="--tick:' + pc(step) + ';--k:' + COLORS[k] + '">' + bars.map(b => {
+      const how = !two ? '' : k === 'scoop' ? (b.alt ? ' down' : ' up') : b.alt ? ' right' : ' left';
+      return '<i class="' + (!two ? '' : b.alt ? 'alt' : 'main') + '" title="' + name + how + ', ' + mins(Math.round(b.to - b.from)) + '" style="left:' + pc(b.from) + ';width:' + pc(b.to - b.from) + '"></i>';
+    }).join('') + '</div></div>';
+  }
+  h += '<div class="lane"><span></span><div class="ticks">';
+  for (let t = 0; t < p.total * .97; t += step) h += '<span style="left:' + pc(t) + '">' + t / 60 + (t ? '' : ' min') + '</span>';
+  $('chart').innerHTML = h + '</div></div>';
+}
+function edited() { editing = true; $('taskInfo').textContent = 'Not saved yet'; drawChart(parse($('text').value)); if ($('visual').open) drawVisual(); if (window.drawFlow) drawFlow(); }
 async function loadTask() {
+  const n = slot;
+  for (const b of all('#slots button')) b.setAttribute('aria-pressed', +b.dataset.slot === n);
+  $('taskName').textContent = PROGRAMS[n - 1];
   try {
-    const t = await api('tasklist/' + $('slot').value);
+    const t = await api('tasklist/' + n);
+    if (n !== slot) return;
+    editing = false;
     $('text').value = t.text;
-    $('taskInfo').textContent = t.error || t.steps + ' steps, up to ' + Math.ceil(t.seconds / 60) + ' minutes';
+    plans[n] = parse(t.text);
+    drawChart(plans[n]);
+    undo.length = 0; $('vundo').disabled = true;
+    if ($('visual').open) drawVisual();
+    if (window.drawFlow) drawFlow();
+    $('taskInfo').textContent = t.error || 'Up to ' + Math.ceil(t.seconds / 60) + ' minutes, ' + t.steps + ' steps';
   } catch (e) { toast('Could not load the program.'); }
+}
+// ---------------------------------------------------------------- visual editor
+
+// Works on the program text line by line, so comments and layout survive every edit.
+const KINDS = [['wait', 'Wait'], ['bowl', 'Bowl'], ['scopper', 'Scoop arm'], ['water', 'Water'], ['dospump', 'Soap pump'],
+  ['drainpump', 'Drain pump'], ['dryer', 'Dryer'], ['waitin', 'Fill until full'], ['waitout', 'Check the bowl is empty'],
+  ['ison', 'Check the valve has power'], ['isoff', 'Check the valve is off']];
+const ACTIONS = {bowl: [['stop', 'Stop'], ['ccw', 'Turn left'], ['cw', 'Turn right']], scopper: [['stop', 'Stop'], ['up', 'Up'], ['down', 'Down']],
+  water: [['on', 'On'], ['stop', 'Off']], dospump: [['on', 'On'], ['stop', 'Off']], drainpump: [['on', 'On'], ['stop', 'Off']], dryer: [['on', 'On'], ['stop', 'Off']]};
+const SECS = {wait: '1', waitin: '70', waitout: '1'};
+const undo = [], vOpen = new Set();
+const MARK = /^\s*\/\/\s*-{2,}\s*(.*?)\s*-*\s*$/;
+function readStep(line) {
+  const w = line.trim().split(/\s+/);
+  if (w[0] === 'wait' && w.length === 2) return {kind: 'wait', secs: w[1]};
+  if (w[0] === 'water' && (w[1] === 'waitin' || w[1] === 'waitout') && w.length === 3) return {kind: w[1], secs: w[2]};
+  if (w[0] === 'water' && w[1] === 'is' && (w[2] === 'on' || w[2] === 'stop')) return {kind: w[2] === 'on' ? 'ison' : 'isoff'};
+  if (ACTIONS[w[0]] && w.length === 2 && ACTIONS[w[0]].some(a => a[0] === w[1])) return {kind: w[0], act: w[1]};
+  return {kind: 'other'};
+}
+function writeStep(s) {
+  if (s.kind === 'wait') return 'wait ' + s.secs;
+  if (s.kind === 'waitin' || s.kind === 'waitout') return 'water ' + s.kind + ' ' + s.secs;
+  if (s.kind === 'ison' || s.kind === 'isoff') return 'water is ' + (s.kind === 'ison' ? 'on' : 'stop');
+  return s.kind + ' ' + s.act;
+}
+function layout(text) {
+  const lines = text.split('\n'), a = lines.findIndex(l => /^\s*tasklist\s+start\b/.test(l)), b = lines.findIndex((l, i) => i > a && /^\s*tasklist\s+end\b/.test(l));
+  if (a < 0 || b < 0) return null;
+  const blocks = [{name: 'Start', at: a + 1, steps: []}];
+  for (let i = a + 1; i < b; i++) {
+    const l = lines[i].trim(), m = lines[i].match(MARK);
+    if (m) { blocks.push({name: m[1], at: i, mark: true, steps: []}); continue; }
+    if (!l) continue;
+    const note = l.startsWith('//');
+    blocks.at(-1).steps.push({i, note: note ? l.replace(/^\/+\s*/, '') : null, ...(note ? {} : readStep(l))});
+  }
+  blocks.forEach((k, n) => k.end = n + 1 < blocks.length ? blocks[n + 1].at : b);
+  if (!blocks[0].steps.length && blocks.length > 1) blocks.shift();
+  return {lines, blocks, b};
+}
+// The same limits the controller applies when saving; it has the final say.
+function problems(text) {
+  let water = false, dryer = false, wt = 0, dt = 0, n = 0, on = false;
+  for (const line of text.split('\n')) {
+    const w = line.trim().split(/\s+/);
+    if (w[0] === 'tasklist') { if (w[1] === 'end') break; on = true; continue; }
+    if (!on || !w[0] || w[0].startsWith('//')) continue;
+    const s = readStep(line);
+    n++;
+    if (s.kind === 'other') return 'not understood: ' + line.trim().slice(0, 40);
+    if (s.secs !== undefined && !(+s.secs >= 0.1 && +s.secs <= 3600)) return 'times must be 0.1 to 3600 seconds';
+    if (s.kind === 'water') { if (s.act === 'on' && !water) { water = true; wt = 0; } if (s.act === 'stop') water = false; }
+    if (s.kind === 'dryer') { if (s.act === 'on' && !dryer) { dryer = true; dt = 0; } if (s.act === 'stop') dryer = false; }
+    if (water && dryer) return 'the water and dryer would be on at the same time';
+    if (s.secs) { if (water) wt += +s.secs; if (dryer) dt += +s.secs; }
+    if (wt >= 120) return 'the water could stay on for 2 minutes or more';
+    if (dt >= 1800) return 'the dryer could stay on for 30 minutes or more';
+  }
+  if (!on) return 'the program text is incomplete';
+  if (n > 390) return 'more than 390 steps';
+  return water ? 'the water is never turned off' : dryer ? 'the dryer is never turned off' : '';
+}
+const h = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) k.startsWith('on') ? e[k] = v : e.setAttribute(k, v);
+  e.append(...kids.flat());
+  return e;
+};
+const btn = (text, label, fn) => h('button', {type: 'button', 'aria-label': label, title: label, onclick: fn}, text);
+const pretty = n => { const t = n.replace(/^start\s+/i, '').replace(/\bscop\b/ig, 'scoop'); return t ? t[0].toUpperCase() + t.slice(1) : 'Stage'; };
+const lines = () => $('text').value.split('\n');
+function setText(l) {
+  undo.push($('text').value); if (undo.length > 50) undo.shift();
+  $('text').value = l.join('\n'); $('vundo').disabled = false; edited();
+}
+const change = (i, str) => { const l = lines(); l[i] = str; setText(l); };
+const splice = (i, n, ...add) => { const l = lines(); l.splice(i, n, ...add); setText(l); };
+function stepRow(k, s, ro) {
+  const row = h('div', {class: 'vrow'});
+  if (s.note !== null) row.append(h('span', {class: 'vnote'}, s.note));
+  else if (s.kind === 'other') row.append(h('input', {value: lines()[s.i].trim(), 'aria-label': 'Step', onchange: e => change(s.i, e.target.value)}), h('span'));
+  else {
+    const type = h('select', {'aria-label': 'Step', onchange: e => {
+      const v = e.target.value; change(s.i, writeStep({kind: v, secs: SECS[v], act: ACTIONS[v] && ACTIONS[v][0][0]}));
+    }}, KINDS.map(([v, t]) => h('option', {value: v}, t)));
+    type.value = s.kind;
+    row.append(type);
+    if (ACTIONS[s.kind]) {
+      const a = h('select', {'aria-label': 'Action', onchange: e => change(s.i, writeStep({...s, act: e.target.value}))}, ACTIONS[s.kind].map(([v, t]) => h('option', {value: v}, t)));
+      a.value = s.act; row.append(a);
+    } else if (s.secs !== undefined) row.append(h('span', {class: 'unit'}, h('input', {type: 'number', min: '0.1', max: '3600', step: '0.1', value: s.secs,
+      'aria-label': 'Seconds', onchange: e => change(s.i, writeStep({...s, secs: e.target.value}))}), s.kind === 'wait' ? 'seconds' : 'seconds at most'));
+    else row.append(h('span'));
+  }
+  if (ro) { for (const c of row.querySelectorAll('select,input')) c.disabled = true; return row; }
+  const at = k.steps.indexOf(s), swap = d => { const o = k.steps[at + d]; if (!o) return; const l = lines(); [l[s.i], l[o.i]] = [l[o.i], l[s.i]]; setText(l); };
+  row.append(h('span', {class: 'vbtns'}, btn('↑', 'Move up', () => swap(-1)), btn('↓', 'Move down', () => swap(1)),
+    btn('+', 'Add a step below', () => splice(s.i + 1, 0, 'wait 1')), btn('✕', 'Remove this step', () => splice(s.i, 1))));
+  return row;
+}
+function drawVisual() {
+  const ro = slot <= 3, L = layout($('text').value), box = $('vblocks'), p = problems($('text').value);
+  $('vlock').hidden = !ro; $('vbar').hidden = ro;
+  $('vwarn').textContent = p ? 'Cannot be saved: ' + p + '.' : ro ? '' : 'Passes the safety checks.';
+  $('vwarn').className = p ? 'bad' : '';
+  box.replaceChildren();
+  if (!L) { box.append(h('p', {}, 'Fix the program text first. It needs "tasklist start" and "tasklist end" lines.')); return; }
+  L.blocks.forEach((k, n) => {
+    const secs = k.steps.reduce((t, s) => t + (+s.secs || 0), 0), count = k.steps.filter(s => s.note === null).length;
+    const d = h('details', {class: 'vblock'});
+    d.open = vOpen.has(k.name);
+    d.ontoggle = () => d.open ? vOpen.add(k.name) : vOpen.delete(k.name);
+    d.append(h('summary', {}, h('b', {}, pretty(k.name)), h('span', {}, timer(secs) + ' · ' + count + ' steps')));
+    if (!ro) {
+      const swap = dir => {
+        const A = L.blocks[dir < 0 ? n - 1 : n], B = L.blocks[dir < 0 ? n : n + 1];
+        if (!A || !B) return;
+        const l = L.lines.slice(), a = l.slice(A.at, A.end), b = l.slice(B.at, B.end);
+        l.splice(A.at, B.end - A.at, ...b, ...a); setText(l);
+      };
+      const mark = name => '// ---- ' + name + ' ----';
+      d.append(h('div', {class: 'vtools'},
+        h('input', {value: pretty(k.name), 'aria-label': 'Stage name', onchange: e => {
+          vOpen.add(e.target.value);
+          if (k.mark) change(k.at, mark(e.target.value)); else splice(k.at, 0, mark(e.target.value));
+        }}),
+        btn('↑', 'Move this stage up', () => swap(-1)), btn('↓', 'Move this stage down', () => swap(1)),
+        btn('Duplicate', 'Duplicate this stage', () => { const l = lines().slice(k.at, k.end); splice(k.end, 0, ...(k.mark ? l : [mark(pretty(k.name)), ...l])); }),
+        btn('Remove', 'Remove this stage', () => confirm('Remove the stage "' + pretty(k.name) + '" and its ' + count + ' steps?') && splice(k.at, k.end - k.at))));
+    }
+    for (const s of k.steps) d.append(stepRow(k, s, ro));
+    if (!ro) d.append(btn('Add a step', 'Add a step at the end of this stage', () => splice(k.steps.length ? k.steps.at(-1).i + 1 : k.at + (k.mark ? 1 : 0), 0, 'wait 1')));
+    box.append(d);
+  });
+}
+$('visual').ontoggle = () => $('visual').open && drawVisual();
+$('vsave').onclick = () => $('saveTask').click();
+$('vundo').onclick = () => { if (!undo.length) return; $('text').value = undo.pop(); $('vundo').disabled = !undo.length; edited(); };
+$('vadd').onclick = () => { const L = layout($('text').value); if (!L) return; vOpen.add('New stage'); splice(L.b, 0, '', '// ---- New stage ----', 'wait 10'); };
+for (const b of all('[data-copy]')) b.onclick = async () => {
+  const n = +b.dataset.copy;
+  if (!confirm('Replace ' + PROGRAMS[n - 1] + ' with a copy of ' + PROGRAMS[slot - 1] + '?')) return;
+  const text = $('text').value.replace(/^(\s*tasklist\s+start\s+)\d+/m, '$1' + n);
+  if (await send('tasklist/' + n, {text}, 'Copied to ' + PROGRAMS[n - 1] + '. You can edit it now.')) { editing = false; slot = n; await loadTask(); }
+};
+
+const mayDiscard = () => !editing || confirm('Discard the changes to this program?');
+
+// ---------------------------------------------------------------- settings
+
+const ago = s => s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' minutes ago' : Math.round(s / 3600) + ' hours ago';
+function setTime(el, m) {                            // keeps a time that is not on the quarter hour
+  if (!all('option', el).some(o => +o.value === m)) el.add(new Option(localTime(m), m));
+  el.value = m;
+}
+function showQuiet() {
+  for (const q of all('.quiet')) q.lastElementChild.style.visibility = q.querySelector('[role=switch]').checked ? '' : 'hidden';
+}
+function showZone() {
+  const tz = all('[name=tz]')[0].value, known = ZONES.some(z => z[1] === tz);
+  $('zone').value = known ? tz : ''; $('tzRaw').hidden = known;
 }
 async function loadSettings() {
   try {
-    const c = await api('config'), s = await api('system');
-    for (const el of $('cfg').elements) {
-      if (!el.name) continue;
-      if (el.type === 'checkbox') el.checked = c[el.name];
-      else el.value = el.type === 'time' ? clock(c[el.name]) : c[el.name];
+    const c = cfg = await api('config'), s = await api('system');
+    if (!$('cfg').classList.contains('dirty')) {
+      for (const el of $('cfg').elements) {
+        if (!el.name) continue;
+        if (el.type === 'checkbox') el.checked = c[el.name];
+        else if ('time' in el.dataset) setTime(el, c[el.name]);
+        else el.value = c[el.name];
+      }
+      for (const q of all('.quiet')) q.querySelector('[role=switch]').checked = c[q.dataset.q + 'From'] !== c[q.dataset.q + 'To'];
+      showQuiet();
     }
-    for (const el of $('sys').elements) if (el.name && el.type !== 'password' && el.type !== 'checkbox') el.value = s[el.name] ?? '';
-    $('net').textContent = s.sim ? 'Simulator: network settings are not saved.' : s.ap ? 'Setup network is active. Enter your Wi-Fi details.' :
-      'Connected to ' + s.ssid + ' at ' + s.ip + ', signal ' + s.rssi + ' dBm' + (s.mqttHost ? ', MQTT ' + (s.mqttOk ? 'connected' : 'not connected') : '') + '.';
+    for (const f of all('.sys')) if (!f.classList.contains('dirty'))
+      for (const el of f.elements) if (el.name) { if (el.type === 'checkbox') el.checked = false; else el.value = el.type === 'password' ? '' : s[el.name] ?? ''; }
+    showZone();
+    $('net').textContent = s.sim ? 'This is the simulator. Network settings are not saved.' : s.ap ? 'The setup network is active. Enter your Wi-Fi details.' :
+      'Connected to ' + s.ssid + ' at ' + s.ip + ', ' + (s.rssi > -60 ? 'strong' : s.rssi > -75 ? 'fair' : 'weak') + ' signal (' + s.rssi + ' dBm).';
+    $('sync').textContent = 'The clock is set from internet time servers. ' +
+      (s.timeSync === undefined ? '' : s.timeSync < 0 ? 'It has not been set yet.' : 'Last set ' + ago(s.timeSync) + '.');
+    $('mqttState').textContent = !s.mqttHost ? 'Off.' : s.mqttOk ? 'Connected to ' + s.mqttHost + '.' : 'Not connected to ' + s.mqttHost + '.';
+    $('pwState').textContent = s.hasPassword ? 'A password is set.' : 'No password is set. Anyone on your Wi-Fi can control the machine.';
     $('noPass').hidden = !s.hasPassword;
+    $('open').hidden = s.hasPassword || s.sim || s.ap;
     $('version').textContent = 'Installed version: ' + s.version;
     $('sim').hidden = !s.sim;
-    loadedSettings = true;
-  } catch (e) { toast('Could not load settings.'); }
+  } catch (e) { toast('Could not load the settings.'); }
 }
-function route() {
-  const id = ['home', 'programs', 'service', 'settings'].find(x => '#' + x === location.hash) || 'home';
-  for (const s of document.querySelectorAll('main>section')) s.hidden = s.id !== id;
-  for (const a of document.querySelectorAll('nav a')) a.hash === '#' + id ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
-  if (id === 'programs') loadTask();
-  if (id === 'settings') loadSettings();
-}
-
-const TASKS = ['Full clean', 'Wash and dry', 'Dry only', 'Custom', 'Custom'];
-for (const sel of [$('selected'), $('slot'), $('cfg').catTask, $('cfg').powerTask]) {
-  if (sel.name === 'powerTask') sel.add(new Option('Do nothing', 0));
-  TASKS.forEach((t, i) => sel.add(new Option(i + 1 + ': ' + t, i + 1)));
-}
-for (const [part, name, limit, actions, labels] of PARTS) {
-  const d = document.createElement('div'); d.className = 'part';
-  d.innerHTML = '<span>' + name + '<small>Limit ' + limit + '</small></span>';
-  actions.forEach((a, i) => {
-    const b = document.createElement('button'); b.textContent = labels[i]; b.dataset.part = part; b.dataset.action = a; b.disabled = true;
-    b.onclick = () => cmd('output', {name: part, action: a}); d.append(b);
-  });
-  $('parts').append(d);
-}
-$('main').onclick = () => cmd(st && st.state ? 'stop' : 'start');
-$('off').onclick = () => cmd('off');
-$('clear').onclick = () => cmd('clear');
-$('selected').onchange = e => { const v = e.target.value; e.target.blur(); cmd('select', {list: v}); };
-for (const [id, c] of [['auto', 'auto'], ['lock', 'lock'], ['childlock', 'childlock'], ['serviceOn', 'service']])
-  $(id).onchange = e => cmd(c, {on: e.target.checked ? 1 : 0});
-$('slot').onchange = loadTask;
-$('file').onchange = async e => {
-  const f = e.target.files[0];
-  if (f) { $('text').value = await f.text(); $('taskInfo').textContent = 'Not saved yet'; }
-  e.target.value = '';
-};
-$('saveTask').onclick = async () => { if (await send('tasklist/' + $('slot').value, {text: $('text').value}, 'Program saved')) loadTask(); };
-$('resetTask').onclick = async () => {
-  if (confirm('Replace this program with the built-in one?') && await send('tasklist/' + $('slot').value, {}, 'Built-in program restored')) loadTask();
-};
-$('cfg').onsubmit = e => {
-  e.preventDefault();
+function values(form) {
   const d = {};
-  for (const el of e.target.elements) if (el.name) {
-    if (el.type === 'checkbox') d[el.name] = el.checked ? 1 : 0;
-    else if (el.type === 'time') { const [h, m] = (el.value || '00:00').split(':'); d[el.name] = h * 60 + +m; }
-    else d[el.name] = el.value;
-  }
-  send('config', d, 'Cleaning settings saved');
-};
-$('sys').onsubmit = e => {
-  e.preventDefault();
-  const d = {};
-  for (const el of e.target.elements) if (el.name) {
+  for (const el of form.elements) if (el.name) {
     if (el.type === 'checkbox') d[el.name] = el.checked ? 1 : 0;
     else if (el.type !== 'password' || el.value) d[el.name] = el.value;
   }
-  send('system', d, 'Saved. The controller is restarting.');
-};
-$('update').onsubmit = async e => {
+  return d;
+}
+$('cfg').onsubmit = async e => {
   e.preventDefault();
-  const f = e.target.fw.files[0], d = new FormData();
-  d.append('fw', f);
-  toast('Installing. Do not switch off the power.');
-  await send('update', d, 'Installed. The controller is restarting.');
+  const d = values(e.target);
+  for (const q of all('.quiet')) {
+    const k = q.dataset.q, on = q.querySelector('[role=switch]').checked;
+    if (on && d[k + 'From'] === d[k + 'To']) return toast('Quiet hours need two different times.');
+    if (!on) d[k + 'From'] = d[k + 'To'] = 0;
+  }
+  if (await send('config', d, 'Cleaning settings saved')) { e.target.classList.remove('dirty'); loadSettings(); }
 };
-for (const el of document.querySelectorAll('[data-sim]')) el.onchange = () => api('sim', {what: el.dataset.sim, on: el.checked ? 1 : 0});
+for (const f of all('.sys')) f.onsubmit = async e => {
+  e.preventDefault();
+  sending++;                                         // hold the status display until the answer is in
+  try { await api('system', values(f)); f.classList.remove('dirty'); toast('Saved'); expectRestart(); }
+  catch (x) { toast(x.answered ? x.message : 'The controller did not answer.'); }
+  sending--;
+};
+for (const f of all('form')) f.oninput = () => f.classList.add('dirty');
+for (const q of all('.quiet')) q.querySelector('[role=switch]').onchange = e => {
+  const [from, to] = all('[data-time]', q);
+  if (e.target.checked && from.value === to.value) { setTime(from, 1320); setTime(to, 420); }
+  showQuiet();
+};
+$('zone').onchange = e => { const i = all('[name=tz]')[0]; if (e.target.value) i.value = e.target.value; $('tzRaw').hidden = !!e.target.value; };
+$('update').onsubmit = e => {
+  e.preventDefault();
+  const f = e.target, d = new FormData(), x = new XMLHttpRequest(), b = f.querySelector('button');
+  const end = text => { b.disabled = false; $('upBar').hidden = true; toast(text); };
+  d.append('fw', f.fw.files[0]);
+  b.disabled = true; $('upBar').hidden = false; toast('Installing. Do not switch off the power.');
+  x.upload.onprogress = p => $('upBar').value = 100 * p.loaded / p.total;
+  x.onload = () => {
+    if (x.status === 200) { f.reset(); f.classList.remove('dirty'); end('Installed'); expectRestart(); return; }
+    let why = 'The update failed.';
+    try { why = JSON.parse(x.responseText).error || why; } catch (e) {}
+    end(why);
+  };
+  x.onerror = x.ontimeout = () => end('The update was interrupted. The old version is still installed.');
+  x.open('POST', '/api/update'); x.timeout = 180000; x.setRequestHeader('X-CatGenie', '1'); x.send(d);
+};
+
+// ---------------------------------------------------------------- set up the page
+
+function route() {
+  const id = ['home', 'programs', 'service', 'settings'].find(x => '#' + x === location.hash) || 'home';
+  for (const s of all('main>section')) s.hidden = s.id !== id;
+  for (const a of all('nav a')) a.hash === '#' + id ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+  scrollTo(0, 0);
+  if (id === 'programs' && !editing) loadTask();
+  if (id === 'settings') loadSettings();
+}
+for (const sel of [$('selected'), $('cfg').catTask, $('cfg').powerTask]) {
+  if (sel.name === 'powerTask') sel.add(new Option('Do nothing', 0));
+  PROGRAMS.forEach((t, i) => sel.add(new Option(t, i + 1)));
+}
+for (const sel of all('[data-time]')) for (let m = 0; m < 1440; m += 15) sel.add(new Option(localTime(m), m));
+for (const [name, tz] of ZONES) $('zone').add(new Option(name, tz));
+$('zone').add(new Option('Other…', ''));
+PROGRAMS.forEach((t, i) => {
+  const b = document.createElement('button');
+  b.textContent = t; b.dataset.slot = i + 1;
+  b.onclick = () => { if (slot !== i + 1 && mayDiscard()) { editing = false; slot = i + 1; loadTask(); } };
+  $('slots').append(b);
+});
+for (const [part, limit, actions] of PARTS) {
+  const d = document.createElement('div');
+  d.className = 'card part';
+  d.innerHTML = '<h2>' + NAMES[part] + '<small class="partFor" data-part="' + part + '" data-limit="Stops after ' + limit + '">Stops after ' + limit + '</small></h2><div class="seg" role="group" aria-label="' + NAMES[part] + '"></div>';
+  for (const [a, label] of actions) {
+    const b = document.createElement('button');
+    b.textContent = label; b.dataset.part = part; b.dataset.action = a; b.disabled = true;
+    b.onclick = () => cmd('output', {name: part, action: a});
+    d.lastChild.append(b);
+  }
+  $('parts').append(d);
+}
+// Litter in the bowl: one pattern drawn twice, so turning the bowl loops without a seam.
+{
+  let dots = '', r = 7;
+  const rnd = () => (r = r * 16807 % 2147483647) / 2147483647;
+  for (let i = 0; i < 95; i++) {
+    const x = 40 + rnd() * 240, y = 206 + rnd() * 42, s = (2.5 + rnd() * 2.2).toFixed(1);
+    for (const dx of [0, -240]) dots += '<circle cx="' + (x + dx).toFixed(0) + '" cy="' + y.toFixed(0) + '" r="' + s + '"/>';
+  }
+  $('litter').innerHTML = dots;
+}
+$('main').onclick = () => !st ? 0 : st.state ? cmd('stop') : st.error > 1 ? cmd('clear') : cmd('start');
+for (const b of all('[data-stage]')) b.onclick = () => cmd('stage', {stage: b.dataset.stage, minutes: b.dataset.stage === '3' ? $('dryFor').value : 0});
+$('ignore').onchange = e => {
+  if (e.target.checked && !confirm('The machine will start even if the cat is inside. Is the cat safely away from it?')) { e.target.checked = false; return; }
+  cmd('ignorecat', {on: e.target.checked ? 1 : 0});
+};
+$('ignoreEnd').onclick = () => cmd('ignorecat', {on: 0});
+$('noticeClear').onclick = () => cmd('clear');
+$('off').onclick = () => cmd('off', {}, 'Everything is off, including automatic cleaning');
+$('selected').onchange = e => { const v = e.target.value; e.target.blur(); cmd('select', {list: v}); };
+for (const [id, c] of [['auto', 'auto'], ['lock', 'lock'], ['childlock', 'childlock'], ['serviceOn', 'service']])
+  $(id).onchange = e => cmd(c, {on: e.target.checked ? 1 : 0});
+$('text').oninput = edited;
+$('file').onchange = async e => {
+  const f = e.target.files[0];
+  if (f) { $('text').value = await f.text(); edited(); }
+  e.target.value = '';
+};
+$('saveTask').onclick = async () => { if (await send('tasklist/' + slot, {text: $('text').value}, 'Program saved')) loadTask(); };
+$('resetTask').onclick = async () => {
+  if (confirm('Replace this program with the built-in one?') && await send('tasklist/' + slot, {}, 'Built-in program restored')) loadTask();
+};
+for (const el of all('[data-sim]')) el.onchange = () => api('sim', {what: el.dataset.sim, on: el.checked ? 1 : 0});
 addEventListener('hashchange', route);
+addEventListener('visibilitychange', () => document.hidden || refresh());
+addEventListener('beforeunload', e => { if (editing) e.preventDefault(); });
+setInterval(showTimers, 500);
 route(); loadSettings(); loop();

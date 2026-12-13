@@ -2,136 +2,240 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1419" media="(prefers-color-scheme:dark)">
+<meta name="theme-color" content="#eef2f6">
 <title>CatGenie</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M5 4l7 5h8l7-5v14a11 11 0 0 1-22 0z' fill='%233ea6ff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header>
-  <h1>CatGenie</h1>
-  <nav>
-    <a href="#home">Home</a><a href="#programs">Programs</a><a href="#service">Service</a><a href="#settings">Settings</a>
+  <a class="brand" href="#home"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 4l7 5h8l7-5v14a11 11 0 0 1-22 0z"/></svg>CatGenie</a>
+  <nav aria-label="Pages">
+    <a href="#home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Home</a>
+    <a href="#programs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M4 12h16M9 18h11"/></svg>Programs</a>
+    <a href="#service"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6M10 4v6l-5 9h14l-5-9V4"/></svg>Test</a>
+    <a href="#settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m6 0h1M4 17h1m6 0h9M16 4v6M8 14v6"/></svg>Settings</a>
   </nav>
+  <button id="off" class="danger">All off</button>
 </header>
-<p id="offline" role="alert" hidden>Connection lost. Trying again…</p>
+<p id="offline" role="alert" hidden></p>
 <main>
-  <section id="home">
-    <div class="hero">
-      <svg id="bowl" viewBox="0 0 240 240" role="img" aria-label="Bowl">
-        <defs><clipPath id="inside"><circle cx="120" cy="120" r="84"/></clipPath></defs>
-        <circle class="track" cx="120" cy="120" r="108"/>
-        <circle id="progress" cx="120" cy="120" r="108" pathLength="100" transform="rotate(-90 120 120)"/>
-        <circle class="basin" cx="120" cy="120" r="84"/>
-        <g clip-path="url(#inside)"><rect id="waterFill" x="30" y="30" width="180" height="180"/></g>
-        <g id="spin"><circle class="hub" cx="120" cy="120" r="20"/><path class="fins" d="M120 44v34M120 162v34M44 120h34M162 120h34"/></g>
-      </svg>
-      <div>
-        <h2 id="headline">Connecting…</h2>
+  <section id="home" aria-label="Home">
+    <div id="stage" data-mood="idle">
+      <div class="say">
+        <h1 id="headline">Connecting…</h1>
         <p id="detail"></p>
-        <div id="alert" role="alert" hidden><strong id="alertTitle"></strong><p id="alertText"></p><button id="clear">Clear</button></div>
-        <div class="row"><button id="main" class="primary" disabled>Start cleaning</button><button id="off" class="danger">Turn everything off</button></div>
+        <div id="run" hidden>
+          <div id="track"><i></i></div>
+          <ol id="phases"><li>Scoop</li><li>Wash</li><li>Dry</li></ol>
+        </div>
+        <div class="acts">
+          <button id="main" class="go" disabled>Start cleaning</button>
+          <label id="pick"><span class="sr">Program to start</span><select id="selected"></select></label>
+        </div>
+        <p id="why"></p>
+      </div>
+      <svg id="scene" viewBox="0 0 360 300" role="img" aria-label="Cleaning bowl">
+        <defs><clipPath id="bowlClip"><path d="M44 132h232c0 74-44 112-116 112S44 206 44 132z"/></clipPath></defs>
+        <path class="body" d="M274 44c0-12 8-20 20-20h14c16 0 26 10 26 26v206c0 14-8 22-22 22H70c-14 0-22-8-24-22l-6-44h234z"/>
+        <g id="kitty">
+          <path class="tail" d="M204 176c36 2 44-30 30-56"/>
+          <path class="fur" d="M118 220c-6-50 8-84 42-84s48 34 42 84z"/>
+          <path class="fur" d="M124 66l20 14h32l20-14 2 46c0 22-16 34-38 34s-38-12-38-34z"/>
+          <path class="face" d="M145 106v7M175 106v7M155 122l5 4 5-4"/>
+        </g>
+        <path class="basin" d="M44 132h232c0 74-44 112-116 112S44 206 44 132z"/>
+        <g clip-path="url(#bowlClip)">
+          <g id="litter"></g>
+          <rect id="waterFill" x="40" y="132" width="240" height="120"/>
+        </g>
+        <path class="rim" d="M44 132h232c0 74-44 112-116 112S44 206 44 132z"/>
+        <path id="stream" d="M274 92h-34v140"/>
+        <path id="soap" d="M274 72h-52v150"/>
+        <g id="heat"><path d="M100 116c-12-16 12-26 0-44"/><path d="M140 116c-12-16 12-26 0-44"/><path d="M180 116c-12-16 12-26 0-44"/></g>
+        <g id="arm"><path d="M292 60H168"/><path d="M180 60v16m-12-16v16m-12-16v16m0-16h36"/><circle cx="292" cy="60" r="9"/></g>
+        <path id="drainpipe" d="M160 244v20H22v24"/>
+      </svg>
+    </div>
+
+    <div id="progress" class="card" hidden>
+      <p id="health" role="status"></p>
+      <ol id="stages"></ol>
+      <div class="now">
+        <p><span id="step"></span><span id="stepTime"></span></p>
+        <div id="stepBar"><i></i></div>
+        <ul id="partTimes"></ul>
+        <small>Timers and the water sensor are checked. The machine cannot sense whether the bowl and arm really move, so listen for them now and then.</small>
       </div>
     </div>
+
+    <p id="ignoring" role="status" hidden><span></span><button id="ignoreEnd">Use the sensor again</button></p>
+    <p id="notice" role="status" hidden><span></span><button id="noticeClear">Dismiss</button></p>
+    <p id="open" hidden>Anyone on your Wi-Fi can control this machine. <a href="#settings">Set a password</a></p>
+
+    <div id="single" class="card">
+      <h2>Run one stage</h2>
+      <div class="stages">
+        <div><button data-stage="1">Scoop</button><small>Lifts out the solids. About 5 minutes.</small></div>
+        <div><button data-stage="2">Wash</button><small>Washes and drains, and leaves the litter wet. About 15 minutes.</small></div>
+        <div><span class="pair"><button data-stage="3">Dry</button><select id="dryFor" aria-label="Drying time"><option value="5">5 minutes</option><option value="10" selected>10 minutes</option><option value="15">15 minutes</option><option value="0">Full, 21 minutes</option></select></span><small>Pumps out leftover water first, then dries. No soap.</small></div>
+      </div>
+    </div>
+
     <div class="cols">
-      <div>
-        <h3>Mode</h3>
-        <label class="switch"><input type="checkbox" id="auto"><span>Clean automatically after the cat leaves</span></label>
-        <label>Program for manual starts <select id="selected"></select></label>
+      <div class="card">
+        <h2>Controls</h2>
+        <label class="tog"><span>Automatic cleaning<small id="autoNote">Cleans after the cat has left</small></span><input type="checkbox" role="switch" id="auto"></label>
+        <label class="tog"><span>Hold off<small>Pauses cleaning for up to 1 hour</small></span><input type="checkbox" role="switch" id="lock"></label>
+        <label class="tog"><span>Lock the machine's button<small>It can still stop a cleaning</small></span><input type="checkbox" role="switch" id="childlock"></label>
       </div>
-      <div>
-        <h3>Locks</h3>
-        <label class="switch"><input type="checkbox" id="lock"><span>Hold off cleaning (up to 1 hour)</span></label>
-        <label class="switch"><input type="checkbox" id="childlock"><span>Disable the start button on the machine</span></label>
-      </div>
-      <div>
-        <h3>Right now</h3>
-        <dl><dt>Cat</dt><dd id="cat"></dd><dt>Water sensor</dt><dd id="water"></dd><dt>Running</dt><dd id="outs"></dd><dt>Clock</dt><dd id="clock"></dd></dl>
+      <div class="card">
+        <h2>Right now</h2>
+        <dl>
+          <div><dt>Cat</dt><dd id="cat">–</dd></div>
+          <div class="wide"><dt>Water sensor</dt><dd id="waterWord">–</dd><div class="gauge"></div></div>
+          <div><dt>Running</dt><dd id="outs">–</dd></div>
+          <div><dt>Time</dt><dd id="clock">–</dd></div>
+        </dl>
       </div>
     </div>
-    <div id="sim" hidden>
-      <h3>Simulator</h3>
-      <div class="row">
-        <label class="switch"><input type="checkbox" data-sim="cat"><span>Cat in the bowl</span></label>
-        <label class="switch"><input type="checkbox" data-sim="noWater"><span>Water supply off</span></label>
-        <label class="switch"><input type="checkbox" data-sim="drainBlocked"><span>Drain blocked</span></label>
-        <label class="switch"><input type="checkbox" data-sim="fuseBlown"><span>Dryer fuse blown</span></label>
+
+    <div id="sim" class="card" hidden>
+      <h2>Simulator</h2>
+      <div class="simrow">
+        <label class="tog"><span>Cat in the bowl</span><input type="checkbox" role="switch" data-sim="cat"></label>
+        <label class="tog"><span>Water supply off</span><input type="checkbox" role="switch" data-sim="noWater"></label>
+        <label class="tog"><span>Drain blocked</span><input type="checkbox" role="switch" data-sim="drainBlocked"></label>
+        <label class="tog"><span>Dryer fuse blown</span><input type="checkbox" role="switch" data-sim="fuseBlown"></label>
       </div>
     </div>
   </section>
 
   <section id="programs" hidden>
-    <h2>Programs</h2>
-    <p>Each slot holds a cleaning program in the original MyCATControl text format. Programs are checked before they are saved.</p>
-    <div class="row"><label>Slot <select id="slot"></select></label><label class="file">Load a file <input type="file" id="file" accept=".txt"></label></div>
-    <p id="taskInfo"></p>
-    <textarea id="text" spellcheck="false" aria-label="Program text"></textarea>
-    <div class="row"><button id="saveTask" class="primary">Save program</button><button id="resetTask">Restore built-in</button></div>
+    <h1>Programs</h1>
+    <div id="slots" class="seg" role="group" aria-label="Program"></div>
+    <div class="card">
+      <div class="titled"><h2 id="taskName"></h2><p id="taskInfo" role="status"></p></div>
+      <div id="views" class="seg views" role="group" aria-label="View"><button type="button" data-view="chart">Timeline</button><button type="button" data-view="flow">Flow</button></div>
+      <div id="chart" aria-label="What runs when"></div>
+      <div id="flowView" hidden>
+        <div id="flowPal" aria-label="Palette"></div>
+        <div id="flowMain">
+          <div class="ftool"><span id="flowCrumb" class="crumb"></span><button id="fUndo" type="button">Undo</button><button id="fOut" type="button" aria-label="Zoom out">−</button><button id="fIn" type="button" aria-label="Zoom in">+</button><button id="fSave" type="button" class="primary">Save</button></div>
+          <div id="flowLock" class="flock" hidden><span>Built-in program, read-only.</span><button type="button" data-copy="4">Copy to Custom 1</button><button type="button" data-copy="5">Copy to Custom 2</button></div>
+          <div id="flowCanvas"><svg id="flowSvg" role="img" aria-label="Program flow"></svg></div>
+          <p id="flowWarn" role="status"></p>
+        </div>
+        <div id="flowPanel"></div>
+      </div>
+      <details id="visual">
+        <summary>Edit visually</summary>
+        <div id="vlock" class="lock" hidden><p>Built-in programs are shown read-only here, so the original cycle never changes by accident. To change this one, copy it to a custom slot first.</p>
+          <div class="row"><button data-copy="4">Copy to Custom 1</button><button data-copy="5">Copy to Custom 2</button></div></div>
+        <p>Open a stage to see its steps. Steps run from top to bottom, and a part keeps running until a later step stops it.</p>
+        <div id="vblocks"></div>
+        <p id="vwarn" role="status"></p>
+        <div class="row" id="vbar"><button id="vsave" class="primary">Save program</button><button id="vundo" disabled>Undo</button><button id="vadd">Add a stage</button></div>
+      </details>
+      <details id="editor">
+        <summary>Edit as text</summary>
+        <p>Programs use the original MyCATControl text format. The controller checks each one before saving it and refuses unsafe ones.</p>
+        <textarea id="text" spellcheck="false" autocapitalize="off" aria-label="Program text"></textarea>
+        <div class="row">
+          <button id="saveTask" class="primary">Save program</button>
+          <label class="btn">Open a file<input type="file" id="file" accept=".txt" class="sr"></label>
+          <button id="resetTask">Restore built-in</button>
+        </div>
+      </details>
+    </div>
   </section>
 
   <section id="service" hidden>
-    <h2>Service</h2>
-    <p>Run one part at a time to test it. Each part switches itself off after its time limit. Keep hands and cats clear of the bowl.</p>
-    <label class="switch"><input type="checkbox" id="serviceOn"><span>Service mode</span></label>
+    <h1>Test parts</h1>
+    <div class="card">
+      <label class="tog"><span>Test mode<small>Pauses normal cleaning and turns automatic cleaning off. Keep hands and cats clear of the bowl.</small></span><input type="checkbox" role="switch" id="serviceOn"></label>
+      <label class="tog"><span>Ignore the cat sensor<small>Lets you start a cleaning by hand when the sensor is unplugged or wrong. Nothing starts by itself meanwhile. Ends after 1 hour, on All off, or on a restart.</small></span><input type="checkbox" role="switch" id="ignore"></label>
+      <p id="serviceRead" class="read"></p>
+    </div>
     <div id="parts"></div>
   </section>
 
   <section id="settings" hidden>
+    <h1>Settings</h1>
     <form id="cfg">
-      <h2>Cleaning</h2>
-      <div class="grid">
-        <label>Automatic program <select name="catTask"></select></label>
-        <label>After a power cut mid-wash <select name="powerTask"></select></label>
-        <label>Cat must stay (seconds) <input type="number" name="catSeconds" min="0" max="60"></label>
-        <label>Wait after the cat leaves (minutes) <input type="number" name="delayMin" min="1" max="240"></label>
-        <label>Clean anyway after (hours, 0 = never) <input type="number" name="forceHours" min="0" max="168"></label>
-      </div>
-      <h3>Quiet hours</h3>
-      <p>No automatic cleaning between these times. Use the same time twice to turn a period off.</p>
-      <div class="grid">
-        <label>First period from <input type="time" name="quiet1From"></label><label>to <input type="time" name="quiet1To"></label>
-        <label>Second period from <input type="time" name="quiet2From"></label><label>to <input type="time" name="quiet2To"></label>
-      </div>
-      <h3>Sensors</h3>
-      <div class="grid">
-        <label>Needs cleaning above <input type="number" name="sensService" min="1" max="1023"></label>
-        <label>Bowl empty below <input type="number" name="sensFree" min="1" max="1023"></label>
-        <label>Bowl full above <input type="number" name="sensFull" min="1" max="1023"></label>
-      </div>
-      <label class="switch"><input type="checkbox" name="valveCheck"><span>Check that the water valve has power</span></label>
-      <label class="switch"><input type="checkbox" name="fuseCheck"><span>Check the dryer fuse</span></label>
-      <div class="row"><button class="primary">Save cleaning settings</button></div>
+      <fieldset><legend>Automatic cleaning</legend><div class="fields">
+        <label>Program <select name="catTask"></select></label>
+        <label>Cat must stay for <span class="unit"><input type="number" name="catSeconds" min="0" max="60" required>seconds</span></label>
+        <label>Wait after the cat leaves <span class="unit"><input type="number" name="delayMin" min="1" max="240" required>minutes</span></label>
+        <label>Clean anyway after <span class="unit"><input type="number" name="forceHours" min="0" max="168" required>hours</span><small>0 turns this off</small></label>
+        <label>If power is lost mid-wash <select name="powerTask"></select><small>Runs once power is back</small></label>
+      </div></fieldset>
+      <fieldset><legend>Quiet hours</legend><div class="fields one">
+        <p>No automatic cleaning during these times. <span id="quietClock"></span></p>
+        <div class="quiet" data-q="quiet1"><label class="tog"><span>First period</span><input type="checkbox" role="switch"></label><div class="span"><select name="quiet1From" data-time aria-label="First period from"></select> to <select name="quiet1To" data-time aria-label="First period to"></select></div></div>
+        <div class="quiet" data-q="quiet2"><label class="tog"><span>Second period</span><input type="checkbox" role="switch"></label><div class="span"><select name="quiet2From" data-time aria-label="Second period from"></select> to <select name="quiet2To" data-time aria-label="Second period to"></select></div></div>
+      </div></fieldset>
+      <fieldset><legend>Sensors</legend><div class="fields">
+        <div class="full"><p>Live water reading: <b id="waterLive">–</b></p><div class="gauge"></div></div>
+        <label>Needs cleaning above <input type="number" name="sensService" min="1" max="1023" required><small>With an empty bowl</small></label>
+        <label>Empty below <input type="number" name="sensFree" min="1" max="1023" required></label>
+        <label>Full above <input type="number" name="sensFull" min="1" max="1023" required></label>
+        <div class="full">
+          <label class="tog"><span>Check the water valve<small>Stops if the valve has no power. Turn off only if this sensor is not wired.</small></span><input type="checkbox" role="switch" name="valveCheck"></label>
+          <label class="tog"><span>Check the dryer fuse<small>Stops if the dryer overheats. Turn off only if this sensor is not wired.</small></span><input type="checkbox" role="switch" name="fuseCheck"></label>
+        </div>
+      </div></fieldset>
+      <div class="save"><button class="primary">Save cleaning settings</button></div>
     </form>
-    <form id="sys">
-      <h2>Network</h2>
-      <p id="net"></p>
-      <div class="grid">
-        <label>Wi-Fi name <input name="ssid" maxlength="32" autocomplete="off"></label>
-        <label>Wi-Fi password <input type="password" name="pass" maxlength="63" autocomplete="new-password" placeholder="Unchanged"></label>
-        <label>Time zone (POSIX) <input name="tz" maxlength="60"></label>
-      </div>
-      <h3>MQTT</h3>
-      <div class="grid">
-        <label>Server (empty = off) <input name="mqttHost" maxlength="60"></label>
-        <label>Port <input type="number" name="mqttPort" min="1" max="65535"></label>
-        <label>User <input name="mqttUser" maxlength="60" autocomplete="off"></label>
+
+    <form class="sys">
+      <fieldset><legend>Wi-Fi and time</legend><div class="fields">
+        <p id="net" class="full"></p>
+        <label>Network name <input name="ssid" maxlength="32" autocomplete="off" autocapitalize="off"><small>2.4 GHz only</small></label>
+        <label>Wi-Fi password <input type="password" name="pass" minlength="8" maxlength="63" autocomplete="new-password" placeholder="Unchanged"></label>
+        <label>Time zone <select id="zone"></select></label>
+        <label id="tzRaw">Time zone code <input name="tz" maxlength="60" autocapitalize="off"><small>POSIX format</small></label>
+        <p id="sync" class="full"></p>
+      </div></fieldset>
+      <div class="save"><button class="primary">Save and restart</button></div>
+    </form>
+
+    <form class="sys">
+      <fieldset><legend>Page password</legend><div class="fields">
+        <p id="pwState" class="full"></p>
+        <label>New password <input type="password" name="admin" maxlength="60" autocomplete="new-password" placeholder="Unchanged"><small>The user name is admin</small></label>
+        <label class="tog" id="noPass"><span>Remove the password</span><input type="checkbox" role="switch" name="adminClear"></label>
+      </div></fieldset>
+      <div class="save"><button class="primary">Save and restart</button></div>
+    </form>
+
+    <form class="sys">
+      <fieldset><legend>Home automation (MQTT)</legend><div class="fields">
+        <p id="mqttState" class="full"></p>
+        <label>Server <input name="mqttHost" maxlength="60" autocapitalize="off"><small>Empty turns MQTT off</small></label>
+        <label>Port <input type="number" name="mqttPort" min="1" max="65535" required></label>
+        <label>User <input name="mqttUser" maxlength="60" autocomplete="off" autocapitalize="off"></label>
         <label>Password <input type="password" name="mqttPass" maxlength="60" autocomplete="new-password" placeholder="Unchanged"></label>
-        <label>Publish to <input name="mqttPub" maxlength="60"></label>
-        <label>Listen on <input name="mqttSub" maxlength="60"></label>
-      </div>
-      <h3>Access</h3>
-      <label>Password for this page (user name: admin) <input type="password" name="admin" maxlength="60" autocomplete="new-password" placeholder="Unchanged"></label>
-      <label class="switch" id="noPass"><input type="checkbox" name="adminClear"><span>Remove the password</span></label>
-      <div class="row"><button class="primary">Save and restart</button></div>
+        <label>Publish to <input name="mqttPub" maxlength="60" autocapitalize="off"></label>
+        <label>Listen on <input name="mqttSub" maxlength="60" autocapitalize="off"></label>
+      </div></fieldset>
+      <div class="save"><button class="primary">Save and restart</button></div>
     </form>
+
     <form id="update">
-      <h2>Firmware</h2>
-      <p id="version"></p>
-      <div class="row"><input type="file" name="fw" accept=".bin" aria-label="Firmware file" required><button>Install update</button></div>
+      <fieldset><legend>Firmware</legend><div class="fields one">
+        <p id="version"></p>
+        <input type="file" name="fw" accept=".bin" aria-label="Firmware file" required>
+        <progress id="upBar" max="100" value="0" hidden></progress>
+      </div></fieldset>
+      <div class="save"><button>Install update</button></div>
     </form>
   </section>
 </main>
 <p id="toast" role="status" hidden></p>
 <script src="/app.js"></script>
+<script src="/flow.js"></script>
 </body>
 </html>

@@ -8,6 +8,7 @@
 #include <WebServer.h>
 #include <WiFi.h>
 #include <driver/rmt.h>
+#include <esp_sntp.h>
 #include <esp_task_wdt.h>
 #include "api.h"
 #include "assets.h"
@@ -188,6 +189,7 @@ static PubSubClient mqtt(net);
 static String adminPw, mqttHost, mqttSub, mqttPub;
 static bool apOn = false, updateOk = false;
 static uint32_t restartAt = 0;
+static volatile time_t lastSync = 0;                 // when an internet time server last set the clock
 
 struct Setting { const char *key, *fallback; size_t max; bool secret; };
 static const Setting SETTINGS[] = {
@@ -218,6 +220,7 @@ static void systemGet() {
     if (!s.secret) r.body += jsonStr(s.key) + ":" + jsonStr(setting(s.key).c_str()) + ",";
   r.body += "\"ip\":" + jsonStr(WiFi.localIP().toString().c_str()) + ",\"rssi\":" + std::to_string(WiFi.RSSI()) +
             ",\"ap\":" + (apOn ? "true" : "false") + ",\"mqttOk\":" + (mqtt.connected() ? "true" : "false") +
+            ",\"timeSync\":" + std::to_string(lastSync ? (long)(time(nullptr) - lastSync) : -1L) +
             ",\"hasPassword\":" + (adminPw.length() ? "true" : "false") + ",\"version\":" + jsonStr(FW_VERSION) + "}";
   reply(r);
 }
@@ -351,7 +354,8 @@ void setup() {
   wifiLoop();
   MDNS.begin("catgenie");
   MDNS.addService("http", "tcp", 80);
-  configTzTime(setting("tz").c_str(), "pool.ntp.org", "time.nist.gov");
+  sntp_set_time_sync_notification_cb([](timeval *) { lastSync = time(nullptr); });
+  configTzTime(setting("tz").c_str(), "pool.ntp.org", "time.cloudflare.com", "time.nist.gov");
 
   mqtt.setBufferSize(256);
   mqtt.setSocketTimeout(3);

@@ -79,6 +79,65 @@ int main() {
     g.start(2); r.run(g, 200); CHECK(g.error() == ERR_FILL && !r.anyOn() && r.waterMs < 120000); }
   { Rig r; Genie g(r); g.begin(r.t); g.clearError(); r.p.fuseBlown = true; g.start(3); r.run(g, 200);
     CHECK(g.error() == ERR_DRYER_FUSE && !r.anyOn() && r.dryerMs < 4000); }
+  // --- single stages
+  for (int n = 1; n <= 3; n++) {
+    auto p = cutStage(parseTasklist(builtinTasklist(1)), n);
+    CHECK(p.error.empty());
+    printf("stage %d: %zu steps, %u s\n", n, p.tasks.size(), p.seconds());
+    for (auto &k : p.tasks) {
+      if (n != 2) CHECK(k.op != Op::WaterOn);
+      if (n != 3) CHECK(k.op != Op::DryerOn);
+      if (n == 3) CHECK(k.op != Op::DoseOn);
+    }
+    Rig r; Genie g(r); g.begin(r.t); g.clearError();
+    CHECK(g.startStage(n, 0).empty());
+    r.run(g, 3000);
+    CHECK(!g.cleaning() && !g.error() && !r.anyOn() && !r.hotSwitch && !r.bothOn && r.p.level < 0.6);
+  }
+  CHECK(!cutStage(parseTasklist(list("bowl cw\nwait 1")), 2).error.empty());
+  { Rig r; Genie g(r); g.begin(r.t); g.clearError(); CHECK(g.startStage(3, 10).empty());   // ten minutes of drying
+    r.run(g, 400); CHECK(g.cleaning() && r.p.out[OUT_DRYER]);
+    r.run(g, 275); CHECK(!g.cleaning() && !r.p.out[OUT_DRYER] && r.p.out[OUT_SCOOP]);
+    CHECK(r.dryerMs > 595000 && r.dryerMs < 605000);
+    r.run(g, 25); CHECK(!r.anyOn() && !g.error()); }
+  { Rig r; Genie g(r); g.begin(r.t); g.clearError(); r.p.level = 1; g.startStage(3, 5);    // leftover water goes first
+    r.run(g, 30); CHECK(!r.p.out[OUT_DRYER]); r.run(g, 60); CHECK(r.p.out[OUT_DRYER] && r.p.level < 0.1); }
+  { Rig r; Genie g(r); g.begin(r.t); g.clearError(); r.p.level = 1; r.p.drainBlocked = true; g.startStage(3, 5);
+    r.run(g, 200); CHECK(g.error() == ERR_DRAIN && !r.dryerMs && !r.anyOn()); }
+  { Rig r; Genie g(r); g.begin(r.t); g.clearError(); r.p.drainBlocked = true; g.startStage(2, 0);
+    r.run(g, 2000); CHECK(g.error() && !r.anyOn()); }
+  { Rig r; Genie g(r); g.begin(r.t); CHECK(!g.startStage(3, 5).empty()); g.clearError(); r.cat = true; r.run(g, 1);
+    CHECK(!g.startStage(3, 5).empty()); r.cat = false; r.run(g, 61);
+    CHECK(!g.startStage(0, 5).empty() && !g.startStage(4, 5).empty() && !g.startStage(3, 31).empty()); }
+  { Rig r; Genie g(r); g.begin(r.t); g.clearError(); g.setAuto(true); r.cat = true; r.run(g, 10); r.cat = false; r.run(g, 70);
+    CHECK(g.startStage(1, 0).empty()); r.run(g, 420); CHECK(!g.cleaning());              // the cleaning that was due still runs
+    r.run(g, 310); CHECK(g.cleaning()); g.stop(); r.run(g, 600); CHECK(!g.cleaning()); }
+
+  // --- ignoring the cat sensor
+  { Rig r; Genie g(r); g.begin(r.t); g.clearError(); r.cat = true; r.run(g, 5);
+    CHECK(!g.start(1).empty()); g.setIgnoreCat(true); CHECK(g.start(1).empty()); r.run(g, 5); CHECK(g.stop().empty());
+    r.run(g, 3610); CHECK(!g.start(1).empty());                                         // ends after an hour
+    g.setIgnoreCat(true); g.allOff(); CHECK(!g.start(1).empty());
+    g.setIgnoreCat(true); g.mqttCommand("CATStartCleaning@ON@"); CHECK(!g.cleaning());
+    g.setAuto(true); r.cat = false; r.run(g, 1); r.cat = true; r.run(g, 10); r.cat = false;
+    r.run(g, 1500); CHECK(!g.cleaning());                                                // nothing automatic meanwhile
+    g.setIgnoreCat(false); r.run(g, 5); CHECK(g.cleaning()); }
+
+  // --- progress for the page
+  { Rig r; Genie g(r); g.begin(r.t); g.clearError();
+    CHECK(g.statusJson().find("phases") == std::string::npos);
+    g.start(1); r.run(g, 5);
+    auto s = g.statusJson();
+    CHECK(s.find("\"phases\":[4,0,0]") != std::string::npos || s.find("\"phases\":[5,0,0]") != std::string::npos);
+    CHECK(s.find("\"onFor\":{\"bowl\":") != std::string::npos);
+    CHECK(s.find("\"stepMax\":15") != std::string::npos);
+    bool warned = false;
+    for (int i = 0; i < 3000 && g.cleaning(); i++) { r.run(g, 1); warned |= g.statusJson().find("\"slowDrain\":true") != std::string::npos; }
+    CHECK(!warned && !g.error()); }
+  { Rig r; Genie g(r); g.begin(r.t); g.clearError(); r.p.drainBlocked = true; g.start(1);
+    bool warned = false;
+    for (int i = 0; i < 3000 && g.cleaning() && !warned; i++) { r.run(g, 1); warned = g.statusJson().find("\"slowDrain\":true") != std::string::npos; }
+    CHECK(warned && g.cleaning()); }
   { Rig r; Genie g(r); g.begin(r.t); g.clearError(); r.p.drainBlocked = true; g.start(2); r.run(g, 3600);
     CHECK(g.error() == ERR_FILL && !r.anyOn()); }                                      // still full at the second fill
   { Rig r; Genie g(r); g.begin(r.t); g.clearError(); r.p.drainBlocked = true; r.p.level = 1; g.start(3); r.run(g, 3600);
