@@ -10,7 +10,7 @@ struct Rig : Hal {
   SimPlant p;
   bool cat = false;
   int minute = 12 * 60;
-  std::map<std::string, std::string> disk;
+  std::map<std::string, std::string> disk{{"config", "catKind=1"}};
   uint32_t t = 1000;
   uint32_t waterMs = 0, dryerMs = 0;
   int hotSwitch = 0, bothOn = 0, saves = 0;
@@ -26,7 +26,9 @@ struct Rig : Hal {
   bool dryerOk() override { return !p.out[OUT_DRYER] || !p.fuseBlown; }
   bool catSeen() override { return cat != catLow; }      // the pin, as the module drives it
   bool catLow = false, probe = false;
-  void sensorSetup(bool l, bool pr) override { catLow = l; probe = pr; }
+  int mm = 8190, kind = -1;
+  int catDistance() override { return mm; }
+  void sensorSetup(int k, bool l, bool pr) override { kind = k; catLow = l; probe = pr; }
   int minuteOfDay() override { return minute; }
   std::string load(const std::string &n) override { return disk[n]; }
   bool save(const std::string &n, const std::string &d) override { saves++; disk[n] = d; return true; }
@@ -196,6 +198,36 @@ int main() {
     CHECK(g.statusJson().find("\"cat\":true") != std::string::npos && !g.start(1).empty());
     Rig r2; r2.disk = r.disk; Genie g2(r2); g2.begin(r2.t); CHECK(r2.catLow && r2.probe && g2.cfg.catLow);
     CHECK(g.setConfig(parseForm("catLow=0&probe=0")).empty() && !r.catLow && !r.probe); }
+
+  // --- no cat sensor, the default: by hand only
+  { Rig r; r.disk.clear(); Genie g(r); g.begin(r.t); r.cat = true; r.mm = 50;
+    CHECK(g.cfg.catKind == CAT_NONE && r.kind == CAT_NONE);
+    r.run(g, 200); CHECK(g.error() == 0 && g.mqttState().find("@5@") == std::string::npos);   // not automatic after start-up
+    CHECK(!g.setAuto(true).empty()); g.mqttCommand("CATProgram@5"); g.mqttCommand("CATStartCleaning@ON"); CHECK(!g.cleaning());
+    g.setConfig(parseForm("forceHours=1")); r.run(g, 2 * 3600); CHECK(!g.cleaning());
+    CHECK(g.start(1).empty()); g.stop(); }
+  { Rig r; r.disk["config"] = "powerTask=2"; r.disk["state"] = "2"; Genie g(r); g.begin(r.t);  // nor after a power cut
+    r.run(g, 600); CHECK(!g.cleaning() && !g.error()); }
+  { Rig r; Genie g(r); g.begin(r.t); g.clearError(); g.setAuto(true); r.cat = true; r.run(g, 10); r.cat = false; r.run(g, 70);
+    CHECK(g.setConfig(parseForm("catKind=0")).empty()); r.run(g, 3600);                         // turned off with a cleaning due
+    CHECK(!g.cleaning() && g.statusJson().find("\"auto\":false") != std::string::npos); }
+  { Rig r; Genie g(r); g.begin(r.t); CHECK(!g.setConfig(parseForm("catKind=3")).empty() && !g.setConfig(parseForm("catMm=5")).empty()); }
+
+  // --- VL53L0X distance sensor
+  { Rig r; r.disk["config"] = "catKind=2&catMm=250"; Genie g(r); g.begin(r.t); g.clearError(); CHECK(r.kind == CAT_TOF);
+    r.run(g, 1); CHECK(g.start(1).empty()); g.stop(); r.run(g, 30);
+    r.mm = 249; r.run(g, 1); CHECK(!g.start(1).empty() && g.statusJson().find("\"catMm\":249") != std::string::npos);
+    r.mm = 250; r.run(g, 61); CHECK(g.start(1).empty()); g.stop(); r.run(g, 30);
+    r.mm = -1; r.run(g, 1); CHECK(!g.start(1).empty());                                        // unplugged blocks cleaning
+    r.mm = 8190; r.run(g, 61); CHECK(g.start(1).empty()); }
+  { Rig r; r.disk["config"] = "catKind=2"; Genie g(r); g.begin(r.t); g.clearError(); g.setAuto(true);
+    r.mm = -1; r.run(g, 60); r.mm = 8190; r.run(g, 1200); CHECK(!g.cleaning());                 // a fault is not a visit
+    r.mm = 100; r.run(g, 10); r.mm = 8190; r.run(g, 100);
+    r.mm = -1; r.run(g, 1200); CHECK(!g.cleaning());                                           // nor does it let a due cleaning start
+    r.mm = 8190; r.run(g, 290); CHECK(!g.cleaning()); r.run(g, 15); CHECK(g.cleaning()); }
+  { Rig r; r.disk["config"] = "catKind=2&forceHours=1"; Genie g(r); g.begin(r.t); g.clearError(); g.setAuto(true);
+    r.mm = -1; r.run(g, 2 * 3600); CHECK(!g.cleaning()); r.mm = 8190; r.run(g, 280); CHECK(!g.cleaning());   // the usual wait first
+    r.run(g, 30); CHECK(g.cleaning()); }
 
   // --- dirty sensor, clock wrap-around, settings, MQTT, API
   { Rig r; Genie g(r); g.begin(r.t); g.clearError(); r.p.level = 0.7; r.run(g, 1190); CHECK(!g.error());

@@ -12,8 +12,9 @@ struct Hal {
   virtual bool waterValveOn() = 0;              // valve really has power
   virtual bool dryerOk() = 0;                   // heater thermal fuse intact
   virtual bool catSeen() = 0;                   // raw pin: true = signal high
+  virtual int catDistance() { return -1; }      // VL53L0X in mm, large = nothing there, -1 = no answer
   // Sensor kinds from the settings, applied at start-up and on every change.
-  virtual void sensorSetup(bool catLow, bool probe) { (void)catLow; (void)probe; }
+  virtual void sensorSetup(int catKind, bool catLow, bool probe) { (void)catKind; (void)catLow; (void)probe; }
   virtual int minuteOfDay() = 0;                // local time, -1 if unknown
   virtual std::string load(const std::string &name) = 0;
   virtual bool save(const std::string &name, const std::string &data) = 0;
@@ -22,6 +23,9 @@ struct Hal {
 typedef std::map<std::string, std::string> Params;
 Params parseForm(const std::string &body);      // a=b&c=d, URL encoded
 std::string jsonStr(const std::string &s);      // quoted and escaped
+
+// Without a cat sensor nothing starts by itself, only by hand.
+enum CatKind { CAT_NONE = 0, CAT_PIN = 1, CAT_TOF = 2 };
 
 struct Config {
   int catTask = 1;          // tasklist for automatic cleaning
@@ -32,6 +36,8 @@ struct Config {
   int quiet1From = 0, quiet1To = 0, quiet2From = 0, quiet2To = 0;   // minute of day
   bool valveCheck = true;   // valve feedback is wired
   bool fuseCheck = true;    // dryer fuse sensor is wired
+  int catKind = CAT_NONE;   // which cat sensor is fitted
+  int catMm = 300;          // VL53L0X: anything closer than this is a cat
   bool catLow = false;      // cat sensor module pulls its output low for a cat
   bool probe = false;       // water sensor is a metal probe, not the original optical one
   int sensService = 350, sensFree = 580, sensFull = 850;
@@ -112,6 +118,7 @@ private:
   int ignoreS = 0;                              // seconds left of ignoring the cat sensor, never saved
   int startIn = 0;                              // seconds until automatic start
   bool catIn = false, catNow = false, catEver = false;
+  int catDist = -1;                             // last VL53L0X distance
   uint32_t catSince = 0, catLast = 0, catEdge = 0;
   int water = 0;
 

@@ -49,6 +49,7 @@ static const Field FIELDS[] = {
   {"quiet2From", &Config::quiet2From, 0, 1439}, {"quiet2To", &Config::quiet2To, 0, 1439},
   {"sensService", &Config::sensService, 1, 1023}, {"sensFree", &Config::sensFree, 1, 1023},
   {"sensFull", &Config::sensFull, 1, 1023},
+  {"catKind", &Config::catKind, CAT_NONE, CAT_TOF}, {"catMm", &Config::catMm, 30, 1000},
 };
 
 std::string Config::set(const Params &p) {
@@ -118,7 +119,7 @@ void Genie::begin(uint32_t nowMs) {
   everythingOff();
   auto c = hal.load("config");
   if (!c.empty()) cfg.set(parseForm(c));
-  hal.sensorSetup(cfg.catLow, cfg.probe);
+  hal.sensorSetup(cfg.catKind, cfg.catLow, cfg.probe);
   savedState = atoi(hal.load("state").c_str());
   if (savedState < 0 || savedState > 3) savedState = 0;
   err = ERR_POWER_UP;
@@ -145,14 +146,24 @@ void Genie::tick(uint32_t nowMs) {
 }
 
 void Genie::trackCat() {
-  bool seen = hal.catSeen() != cfg.catLow;
+  bool seen = false, fault = false;
+  if (cfg.catKind == CAT_PIN) seen = hal.catSeen() != cfg.catLow;
+  else if (cfg.catKind == CAT_TOF) {
+    catDist = hal.catDistance();
+    fault = catDist < 0;                           // a silent sensor counts as a cat
+    seen = fault || catDist < cfg.catMm;
+  }
   if (seen != catNow) { catNow = seen; catEdge = now; }
   if (catIn && now - catLast > 60000) { catIn = false; changed(); }
   if (!seen || now - catEdge < 20) return;       // 20 ms debounce
-  bool first = !catIn;
-  if (first) { catIn = true; catSince = now; }
   catLast = now;
   catEver = true;
+  if (fault) {                                     // blocks cleaning, but is not a visit to clean up after
+    if (startIn) startIn = cfg.delayMin * 60;
+    return;
+  }
+  bool first = !catIn;
+  if (first) { catIn = true; catSince = now; }
   if (first) changed();
   if (!autoMode || state || service) return;
   // The wait restarts for as long as the cat is around.
@@ -205,8 +216,9 @@ void Genie::tick1s() {
   if (err == ERR_POWER_UP && ++upS >= 180) {
     // Nobody confirmed the restart: go back to automatic, resuming an interrupted wash.
     int resume = savedState >= 2 ? cfg.powerTask : savedState == 1 ? cfg.catTask : 0;
+    if (!cfg.catKind) resume = 0;                  // nobody knows where the cat is
     if (resume && cfg.powerTask && (ignoreS || catRecent() || quietTime())) return;      // wait until the cat has gone
-    autoMode = true;
+    autoMode = cfg.catKind != CAT_NONE;
     err = 0;
     idleS = 0;
     changed();
@@ -227,7 +239,7 @@ void Genie::tick1s() {
   if (cfg.forceHours && !startIn && !pending && idleS >= cfg.forceHours * 3600) { startIn = 60; changed(); }
   if (startIn && --startIn == 0) pending = true;
   // Nothing starts by itself while the cat sensor is being ignored.
-  if (pending && !ignoreS && !locked && !quietTime() && !catRecent()) { pending = false; launch(cfg.catTask); }
+  if (pending && cfg.catKind && !ignoreS && !locked && !quietTime() && !catRecent()) { pending = false; launch(cfg.catTask); }
 }
 
 bool Genie::quietTime() {
@@ -376,6 +388,7 @@ void Genie::allOff() {
 std::string Genie::setAuto(bool on) {
   if (service) return "Leave service mode first";
   if (err == ERR_POWER_UP) return "Confirm the restart first";
+  if (on && !cfg.catKind) return "Automatic cleaning needs a cat sensor. Choose one under Settings";
   autoMode = on;
   startIn = 0;
   pending = catIn = false;
@@ -467,9 +480,18 @@ void Genie::clearError() {
 
 std::string Genie::setConfig(const Params &p) {
   if (state) return "Settings cannot change during cleaning";
+  int kind = cfg.catKind;
   auto e = cfg.set(p);
   if (!e.empty()) return e;
-  hal.sensorSetup(cfg.catLow, cfg.probe);
+  if (cfg.catKind != kind) {                       // forget what the other sensor saw
+    catIn = catNow = catEver = false;
+    catDist = -1;
+    startIn = 0;
+    pending = false;
+    if (!cfg.catKind) autoMode = false;
+    changed();
+  }
+  hal.sensorSetup(cfg.catKind, cfg.catLow, cfg.probe);
   return hal.save("config", cfg.text()) ? "" : "Could not save settings";
 }
 
@@ -535,7 +557,7 @@ void Genie::mqttCommand(const std::string &m) {
     int n = atoi(val.c_str());
     if (val == "5") setAuto(true);
     else if (val == "0" || (n >= 1 && n <= 4)) { if (setAuto(false).empty()) setSelected(n ? n : 1); }
-  } else if (key == "CATStartCleaning") { if (on && !ignoreS) start(0); }
+  } else if (key == "CATStartCleaning") { if (on && !ignoreS && cfg.catKind) start(0); }
   changed();
 }
 
@@ -546,7 +568,8 @@ std::string Genie::statusJson() {
     ",\"error\":" + std::to_string(err) + ",\"auto\":" + b(autoMode) + ",\"selected\":" + std::to_string(selected) +
     ",\"locked\":" + b(locked) + ",\"childLock\":" + b(childLock) + ",\"service\":" + b(service) +
     ",\"pending\":" + b(pending) + ",\"startIn\":" + std::to_string(startIn) + ",\"quiet\":" + b(quietTime()) +
-    ",\"cat\":" + b(catNow) + ",\"catRecent\":" + b(catRecent()) + ",\"ignoreCat\":" + std::to_string(ignoreS) + ",\"water\":" + std::to_string(water) +
+    ",\"cat\":" + b(catNow) + ",\"catRecent\":" + b(catRecent()) + ",\"catKind\":" + std::to_string(cfg.catKind) +
+    ",\"catMm\":" + std::to_string(cfg.catKind == CAT_TOF ? catDist : -1) + ",\"ignoreCat\":" + std::to_string(ignoreS) + ",\"water\":" + std::to_string(water) +
     ",\"idle\":" + std::to_string(idleS) + ",\"clock\":" + std::to_string(hal.minuteOfDay()) + ",\"out\":{";
   for (int i = 0; i < OUT_COUNT; i++) s += (i ? ",\"" : "\"") + std::string(OUT_NAMES[i]) + "\":" + b(out[i]);
   s += "},\"onFor\":{";                           // seconds each running part has been on

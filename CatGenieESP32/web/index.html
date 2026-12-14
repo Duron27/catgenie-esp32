@@ -73,6 +73,7 @@
 
     <p id="ignoring" role="status" hidden><span></span><button id="ignoreEnd">Use the sensor again</button></p>
     <p id="notice" role="status" hidden><span></span><button id="noticeClear">Dismiss</button></p>
+    <p id="noCat" hidden>The cat sensor is off, so the machine cannot tell if the cat is inside. Check the bowl before you start. <a href="#settings">Settings</a></p>
     <p id="open" hidden>Anyone on your Wi-Fi can control this machine. <a href="#settings">Set a password</a></p>
 
     <div id="single" class="card">
@@ -182,10 +183,12 @@
         <label>Needs cleaning above <input type="number" name="sensService" min="1" max="1023" required><small>With an empty bowl</small></label>
         <label>Empty below <input type="number" name="sensFree" min="1" max="1023" required></label>
         <label>Full above <input type="number" name="sensFull" min="1" max="1023" required></label>
+        <label>Cat sensor <select name="catKind"><option value="0">Off</option><option value="1">Infrared</option><option value="2">VL53L0X distance</option></select><small>Off: cleaning only starts by hand</small></label>
+        <label id="catMmRow">Cat is closer than <span class="unit"><input type="number" name="catMm" min="30" max="1000" required>mm</span><small>Now: <b id="catLive">–</b></small></label>
         <div class="full">
           <label class="tog"><span>Check the water valve<small>Stops if the valve has no power. Turn off only if this sensor is not wired.</small></span><input type="checkbox" role="switch" name="valveCheck"></label>
           <label class="tog"><span>Check the dryer fuse<small>Stops if the dryer overheats. Turn off only if this sensor is not wired.</small></span><input type="checkbox" role="switch" name="fuseCheck"></label>
-          <label class="tog"><span>Cat sensor pulls low<small>Turn on for a ready-made sensor module whose output goes low when it sees something. Off for the original sensor.</small></span><input type="checkbox" role="switch" name="catLow"></label>
+          <label class="tog" id="catLowRow"><span>Cat sensor pulls low<small>Turn on for a ready-made sensor module whose output goes low when it sees something. Off for the original sensor.</small></span><input type="checkbox" role="switch" name="catLow"></label>
           <label class="tog"><span>Metal probe water sensor<small>Two metal probes instead of the original optical sensor. The probe gets power only while it is read. Probes read low numbers: start near 60, 78 and 108 and adjust with the live reading.</small></span><input type="checkbox" role="switch" name="probe"></label>
         </div>
       </div></fieldset>

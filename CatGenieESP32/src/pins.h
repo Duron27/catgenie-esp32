@@ -20,11 +20,13 @@ constexpr uint8_t RELAY_PIN[OUT_COUNT] = {
 constexpr uint8_t PIN_WATER_SENSOR = 34;   // analog, through a divider
 constexpr uint8_t PIN_WATER_LED = 26;      // HIGH = sensor LED on, or metal probe power
 constexpr uint8_t PIN_CAT_SENSOR = 27;     // HIGH = cat seen, or LOW with "Cat sensor pulls low"
-constexpr uint8_t PIN_CAT_LED = 23;        // 34.5 kHz bursts
+constexpr uint8_t PIN_CAT_LED = 23;        // 34.5 kHz bursts, infrared sensor only
+constexpr uint8_t PIN_TOF_SDA = 23;        // VL53L0X, instead of the cat LED
+constexpr uint8_t PIN_TOF_SCL = 22;        // VL53L0X, instead of the buzzer
 constexpr uint8_t PIN_DRYER_FUSE = 35;     // LOW = dryer has power
 constexpr uint8_t PIN_VALVE_FEEDBACK = 36; // LOW = valve has power
 constexpr uint8_t PIN_BUTTON = 4;          // optional, to GND
-constexpr uint8_t PIN_BUZZER = 22;         // optional, HIGH = sound
+constexpr uint8_t PIN_BUZZER = 22;         // optional, HIGH = sound. Not with a VL53L0X
 constexpr uint8_t PIN_STATUS_LED = 25;     // on the board, LOW = lit
 
 // Sensor volts = pin volts * this. Two equal resistors give 2.

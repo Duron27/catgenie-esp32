@@ -16,13 +16,14 @@
 struct SimHal : Hal {
   SimPlant p;
   bool cat = false;
-  std::map<std::string, std::string> disk;
+  std::map<std::string, std::string> disk{{"config", "catKind=1"}};
   void setOutput(Output o, bool on) override { p.out[o] = on; }
   void pauseMs(uint32_t) override {}
   int waterSensor() override { return p.sensor(); }
   bool waterValveOn() override { return p.valveOn(); }
   bool dryerOk() override { return !p.fuseBlown; }
   bool catSeen() override { return cat; }
+  int catDistance() override { return cat ? 120 : 8190; }
   int minuteOfDay() override { time_t t = time(nullptr); auto *l = localtime(&t); return l->tm_hour * 60 + l->tm_min; }
   std::string load(const std::string &n) override { return disk[n]; }
   bool save(const std::string &n, const std::string &d) override { disk[n] = d; return true; }

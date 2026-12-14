@@ -5,8 +5,10 @@
 #include <Preferences.h>
 #include <PubSubClient.h>
 #include <Update.h>
+#include <VL53L0X.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <Wire.h>
 #include <driver/rmt.h>
 #include <esp_sntp.h>
 #include <esp_task_wdt.h>
@@ -38,8 +40,41 @@ public:
     pinMode(PIN_BUTTON, INPUT_PULLUP);
     pinMode(PIN_DRYER_FUSE, INPUT);                  // 35 and 36 need external pull-ups
     pinMode(PIN_VALVE_FEEDBACK, INPUT);
-    startCatLed();
   }
+
+  // Runs in its own low priority task, because a faulty I2C sensor can block for a while.
+  // Only this task touches the cat LED and the I2C pins.
+  void catSensorTask() {
+    int active = CAT_NONE;
+    bool ready = false;
+    int a = 0, b = 0, n = 0;                         // the two readings before this one
+    for (;;) {
+      int want = kind;
+      if (want != active) {
+        if (active == CAT_PIN) stopCatLed();
+        if (active == CAT_TOF) { Wire.end(); pinMode(PIN_TOF_SDA, INPUT); pinMode(PIN_BUZZER, OUTPUT); digitalWrite(PIN_BUZZER, LOW); }
+        ready = false;
+        active = want;
+        buzzerFree = active != CAT_TOF;
+        if (active == CAT_PIN) startCatLed();
+        if (active == CAT_TOF) { Wire.begin(PIN_TOF_SDA, PIN_TOF_SCL, 400000); Wire.setTimeOut(20); }
+      }
+      if (active != CAT_TOF) { delay(100); continue; }
+      if (!ready) {
+        tof.setTimeout(200);
+        ready = tof.init() && tof.setMeasurementTimingBudget(33000);
+        n = 0;
+        if (!ready) { delay(1000); continue; }
+        tof.startContinuous();
+      }
+      int mm = tof.readRangeContinuousMillimeters();
+      if (tof.timeoutOccurred() || tof.last_status || mm == 65535) { ready = false; continue; }
+      // The middle of three readings, so one stray value does nothing.
+      if (n >= 2) { tofMm = max(min(a, b), min(max(a, b), mm)); tofAt = millis(); tofSeen = true; } else n++;
+      a = b; b = mm;
+    }
+  }
+  bool buzzerOk() const { return buzzerFree; }
 
   // Feedback may come from an AC optocoupler that pulses at mains frequency,
   // so "low at some point in the last 100 ms" counts as on.
@@ -67,6 +102,7 @@ public:
   bool waterValveOn() override { return plant.valveOn(); }
   bool dryerOk() override { return true; }
   bool catSeen() override { return false; }
+  int catDistance() override { return 8190; }
 #else
   // A metal probe gets power from the LED pin only while it is read, about a
   // millisecond at a time: steady DC corrodes the probe. Wired without a divider.
@@ -89,7 +125,8 @@ public:
   }
   // A module that pulls low for a cat gets a pull-down, so an unplugged
   // sensor still reads as "cat present" and blocks cleaning.
-  void sensorSetup(bool catLow, bool isProbe) override {
+  void sensorSetup(int catKind, bool catLow, bool isProbe) override {
+    if (catKind != kind) { tofSeen = false; kind = catKind; }
     pinMode(PIN_CAT_SENSOR, catLow ? INPUT_PULLDOWN : INPUT_PULLUP);
     if (isProbe && !probe) { digitalWrite(PIN_WATER_LED, LOW); ledOn = false; smooth = -1; }
     probe = isProbe;
@@ -97,6 +134,7 @@ public:
   bool waterValveOn() override { return millis() - valveLow < 100; }
   bool dryerOk() override { return millis() - fuseLow < 100; }
   bool catSeen() override { return digitalRead(PIN_CAT_SENSOR); }
+  int catDistance() override { return tofSeen && millis() - tofAt < 500 ? tofMm : -1; }
 #endif
 
   int minuteOfDay() override {
@@ -129,6 +167,10 @@ public:
 private:
   bool ledOn = false, probe = false;
   float smooth = -1;
+  VL53L0X tof;
+  volatile int kind = CAT_NONE, tofMm = 0;
+  volatile uint32_t tofAt = 0;
+  volatile bool tofSeen = false, buzzerFree = true;
   uint32_t fuseLow = 0x80000000, valveLow = 0x80000000;
 
   // Six pulses at 34.5 kHz, then a pause, repeated by hardware without any CPU time.
@@ -145,6 +187,12 @@ private:
     ESP_ERROR_CHECK(rmt_config(&c));
     ESP_ERROR_CHECK(rmt_driver_install(c.channel, 0, 0));
     ESP_ERROR_CHECK(rmt_write_items(c.channel, burst, 6, false));
+  }
+  void stopCatLed() {
+    rmt_tx_stop(RMT_CHANNEL_0);
+    rmt_driver_uninstall(RMT_CHANNEL_0);
+    gpio_reset_pin((gpio_num_t)PIN_CAT_LED);
+    pinMode(PIN_CAT_LED, INPUT);
   }
 };
 
@@ -176,7 +224,7 @@ static void panel() {
   if (!e && lastErr) beepUntil = t;
   wasCleaning = genie.cleaning();
   lastErr = e;
-  digitalWrite(PIN_BUZZER, (int32_t)(beepUntil - t) > 0);
+  if (hal.buzzerOk()) digitalWrite(PIN_BUZZER, (int32_t)(beepUntil - t) > 0);
   bool attention = e || apOn;
   digitalWrite(PIN_STATUS_LED, attention && t / 500 % 2);  // LOW = lit
 }
@@ -184,6 +232,8 @@ static void panel() {
 // Diagnostics, shown in /api/system: where the control task is and how often it ran.
 static volatile uint32_t ctlLoops = 0, ctlAt = 0;
 static volatile uint8_t ctlStep = 0;   // 1 lock, 2 poll, 3 tick, 4 panel, 5 sleep
+
+static void catSensorTask(void *) { hal.catSensorTask(); }
 
 // Cleaning runs in its own task, so a slow network can never delay it. If the task
 // ever hangs, the watchdog restarts the board, which opens every relay.
@@ -375,6 +425,7 @@ void setup() {
   genie.begin(millis());
   esp_task_wdt_init(8, true);
   xTaskCreatePinnedToCore(controlTask, "control", 12288, nullptr, 5, nullptr, 1);
+  xTaskCreatePinnedToCore(catSensorTask, "cat", 4096, nullptr, 1, nullptr, 1);
 
   adminPw = setting("admin");
   mqttHost = setting("mqttHost"); mqttSub = setting("mqttSub"); mqttPub = setting("mqttPub");

@@ -26,7 +26,7 @@ Wiring is in [docs/WIRING.md](docs/WIRING.md). Read it before connecting anythin
 
 - Every output is switched off at the end of a program, on any error, and at start-up. If the control code hangs, a watchdog restarts the board.
 - Water is cut after 120 s and the dryer after 30 min, whatever the program says. Programs that would exceed this are refused.
-- Cleaning never starts within a minute of the cat being seen. An unplugged cat sensor reads as "cat present", so cleaning stays blocked.
+- Cleaning never starts within a minute of the cat being seen. Choose the sensor under Settings > Sensors. It is **off by default**, and then nothing starts by itself: no automatic cleaning, no resuming after a power cut and no start over MQTT. Starting by hand still works, so check the bowl first.
 - One stage (scoop, wash or dry) can be run alone. A lone wash ends by emptying the bowl; lone drying pumps first and adds no soap.
 - The page shows timers for every stage, step and part, and warns when filling or draining is slow, or when the program stops moving. It cannot sense whether the motors really turn.
 - For testing, the cat sensor can be ignored for an hour. Only manual starts work meanwhile.
@@ -36,6 +36,7 @@ Wiring is in [docs/WIRING.md](docs/WIRING.md). Read it before connecting anythin
 - The clock comes from the internet (NTP: pool.ntp.org, Cloudflare, NIST). Until it is set, quiet hours are ignored.
 - MQTT messages keep the original format. `CATProgram@5` is automatic, `1` to `4` select that program.
 - The cat sensor is not watched during a cleaning cycle, as in the original.
+- A VL53L0X distance sensor can replace the cat sensor. If it stops answering, that counts as a cat and cleaning stays blocked.
 - A ready-made cat sensor module that pulls low, and a metal probe water sensor, can be used instead of the original sensors. See [docs/WIRING.md](docs/WIRING.md).
 
 ## Layout

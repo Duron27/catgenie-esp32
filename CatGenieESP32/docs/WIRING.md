@@ -42,9 +42,23 @@ Avoid IO2 and IO15; they affect how the board starts.
 
 ### Other sensor kinds
 
-Two switches under Settings > Sensors let you use simpler sensors instead of the original ones.
+Settings > Sensors lets you use simpler sensors instead of the original ones. **The cat sensor is off until you choose one there.**
 
-**Cat sensor pulls low.** For a ready-made module (an IR obstacle sensor, for example) whose output goes low when it sees something. Connect its output straight to IO27, but only if the output stays at 3.3 V or below: power the module from 3.3 V, or put a 10k + 20k divider on its output when it runs on 5 V. IO27 then gets a pull-down, so an unplugged sensor still reads as a cat and blocks cleaning. Nothing goes on IO23.
+**VL53L0X distance sensor**, for the cat. Disconnect the infrared cat sensor, its LED and any buzzer first, because this uses their pins.
+
+| Module | Board |
+|---|---|
+| VIN | 3V3, not 5 V |
+| GND | GND |
+| SDA | IO23, no resistor |
+| SCL | IO22, no resistor |
+
+- Leave XSHUT and GPIO1 open. Keep the wires short, about 30 cm.
+- Mount it out of reach of splashes, with a clear view of where the cat sits.
+- "Cat is closer than" must be below the reading with the machine empty and the bowl turning.
+- No answer from the sensor counts as a cat. **Nothing in range counts as no cat**, and dark fur shortens the range, so test it with something as dark as your cat.
+
+**Cat sensor pulls low**, with the infrared sensor selected. For a ready-made module (an IR obstacle sensor, for example) whose output goes low when it sees something. Connect its output straight to IO27, but only if the output stays at 3.3 V or below: power the module from 3.3 V, or put a 10k + 20k divider on its output when it runs on 5 V. IO27 then gets a pull-down, so an unplugged sensor still reads as a cat and blocks cleaning. Nothing goes on IO23.
 
 **Metal probe water sensor.** Two metal probes at the full-water height, instead of the optical sensor:
 

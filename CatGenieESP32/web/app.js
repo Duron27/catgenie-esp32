@@ -11,7 +11,7 @@ const ERRORS = {
   7: ['Safety limit reached', 'The water or dryer stayed on too long and was switched off.'],
   11: ['Stopped by hand', 'Clear this when you are ready to clean again.'],
   12: ['Stopped over MQTT', 'Your home automation reported an error.'],
-  99: ['Power was restored', 'Check the bowl, then continue. Automatic cleaning resumes by itself 3 minutes after start-up.']
+  99: ['Power was restored', 'Check the bowl, then continue. With a cat sensor, automatic cleaning resumes by itself 3 minutes after start-up.']
 };
 const PROGRAMS = ['Full clean', 'Wash and dry', 'Dry only', 'Custom 1', 'Custom 2'];
 const NAMES = {water: 'Water', dryer: 'Dryer', drain: 'Drain pump', bowl: 'Bowl', scoop: 'Scoop arm', dose: 'Soap pump'};
@@ -91,14 +91,17 @@ function describe(s) {                               // [mood, headline, detail]
   if (s.service) return ['soon', 'Test mode', 'Normal cleaning is paused. Leave test mode on the Test page.'];
   if (s.pending) return ['soon', 'Waiting to clean', s.locked ? 'Cleaning is on hold.' : s.quiet ? 'Starts after quiet hours.' : 'Starts once the cat has gone.'];
   if (s.startIn) return ['soon', 'Cleaning soon', 'Starts in ' + mins(s.startIn) + '.'];
+  if (s.catKind === 2 && s.catMm < 0 && !s.ignoreCat) return ['bad', 'No cat sensor signal', 'Cleaning waits until the sensor answers.'];
   if (s.cat && !s.ignoreCat) return ['cat', 'Cat in the bowl', 'Cleaning waits until the cat has gone.'];
   if (s.locked) return ['idle', 'On hold', 'Cleaning resumes within an hour, or when you release the hold.'];
+  if (!s.catKind) return ['idle', 'Ready', 'Starts by hand only, because the cat sensor is off.'];
   return ['idle', 'Ready', s.auto ? 'Cleans by itself after the next visit.' : 'Automatic cleaning is off.'];
 }
 function whyNot(s) {
   if (s.state || s.error > 1 || s.service) return '';
   if (s.locked) return 'Release the hold to start.';
   if (s.ignoreCat) return '';
+  if (s.catKind === 2 && s.catMm < 0) return 'The distance sensor does not answer, so this counts as a cat. Check its wiring.';
   if (s.cat) return 'An unplugged cat sensor also shows as a cat. You can ignore it on the Test page.';
   return s.catRecent ? 'You can start a minute after the cat has left.' : '';
 }
@@ -127,11 +130,12 @@ function show(s) {
   $('notice').firstChild.textContent = ERRORS[1][1];
 
   for (const [id, v] of [['auto', s.auto], ['lock', s.locked], ['childlock', s.childLock], ['serviceOn', s.service]]) $(id).checked = v;
-  $('auto').disabled = s.service || s.error === 99; $('lock').disabled = $('childlock').disabled = s.service;
+  $('noCat').hidden = !!s.catKind;
+  $('auto').disabled = s.service || s.error === 99 || !s.catKind; $('lock').disabled = $('childlock').disabled = s.service;
   const left = cfg && cfg.forceHours && s.auto && !s.state ? Math.max(0, cfg.forceHours - s.idle / 3600) : 0;
   $('single').hidden = !!s.state;
   for (const b of all('[data-stage]')) b.disabled = s.error > 1 || s.service || s.locked || (s.catRecent && !s.ignoreCat);
-  $('autoNote').textContent = 'Cleans after the cat has left' + (left ? ', or in ' + (left > 1 ? Math.round(left) + ' hours' : 'under an hour') + ' at the latest' : '');
+  $('autoNote').textContent = !s.catKind ? 'Needs a cat sensor' : 'Cleans after the cat has left' + (left ? ', or in ' + (left > 1 ? Math.round(left) + ' hours' : 'under an hour') + ' at the latest' : '');
 
   if (o.scoop) scoopDown = o.scoopDir; else if (!s.state && !s.service) scoopDown = false;
   flag('arm', scoopDown, 'down'); flag('kitty', s.cat && !s.ignoreCat); flag('stream', o.water); flag('soap', o.dose); flag('drainpipe', o.drain); flag('heat', o.dryer);
@@ -141,7 +145,9 @@ function show(s) {
   const running = Object.keys(NAMES).filter(k => o[k]).map(k => NAMES[k]);
   $('scene').setAttribute('aria-label', 'Cleaning bowl. ' + (running.length ? 'Running: ' + running.join(', ') : 'Nothing running'));
 
-  const cat = s.ignoreCat ? 'Sensor ignored' : s.cat ? 'Here now' : s.catRecent ? 'Just left' : 'Not seen';
+  const far = s.catMm < 0 ? 'no answer' : s.catMm > 2000 ? 'nothing in range' : s.catMm + ' mm';
+  $('catLive').textContent = s.catKind === 2 ? far : 'sensor off';
+  const cat = !s.catKind ? 'Sensor off' : s.ignoreCat ? 'Sensor ignored' : s.catKind === 2 && s.catMm < 0 ? 'Sensor not answering' : s.cat ? 'Here now' : s.catRecent ? 'Just left' : 'Not seen';
   $('cat').textContent = cat;
   $('waterWord').textContent = (s.water > l.sensFull ? 'Full' : s.water > l.sensFree ? 'Part full' : s.water > l.sensService ? 'Unclear' : 'Empty') + ' (' + s.water + ')';
   $('waterLive').textContent = s.water;
@@ -150,7 +156,7 @@ function show(s) {
   $('quietClock').textContent = s.clock < 0 ? 'They are ignored until the clock is set.' : 'It is ' + localTime(s.clock) + ' now.';
   for (const g of all('.gauge')) drawGauge(g, s.water);
 
-  $('serviceRead').textContent = 'Cat: ' + cat.toLowerCase() + '. Water sensor: ' + s.water + '.';
+  $('serviceRead').textContent = 'Cat: ' + cat.toLowerCase() + (s.catKind === 2 && s.catMm >= 0 ? ' (' + far + ')' : '') + '. Water sensor: ' + s.water + '.';
   if (window.flowLive) flowLive(s);
   for (const b of all('#parts button')) {
     const {part, action} = b.dataset, on = o[part], dir = o[part + 'Dir'];
@@ -457,6 +463,11 @@ function showZone() {
   const tz = all('[name=tz]')[0].value, known = ZONES.some(z => z[1] === tz);
   $('zone').value = known ? tz : ''; $('tzRaw').hidden = known;
 }
+function showCatKind() {
+  const k = $('cfg').catKind.value;
+  $('catMmRow').hidden = k !== '2'; $('catLowRow').hidden = k !== '1';
+}
+$('cfg').catKind.addEventListener('change', showCatKind);
 async function loadSettings() {
   try {
     const c = cfg = await api('config'), s = await api('system');
@@ -468,7 +479,7 @@ async function loadSettings() {
         else el.value = c[el.name];
       }
       for (const q of all('.quiet')) q.querySelector('[role=switch]').checked = c[q.dataset.q + 'From'] !== c[q.dataset.q + 'To'];
-      showQuiet();
+      showQuiet(); showCatKind();
     }
     for (const f of all('.sys')) if (!f.classList.contains('dirty'))
       for (const el of f.elements) if (el.name) { if (el.type === 'checkbox') el.checked = false; else el.value = el.type === 'password' ? '' : s[el.name] ?? ''; }
