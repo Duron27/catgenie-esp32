@@ -542,6 +542,81 @@ $('update').onsubmit = e => {
   x.open('POST', '/api/update'); x.timeout = 180000; x.setRequestHeader('X-CatGenie', '1'); x.send(d);
 };
 
+// ---------------------------------------------------------------- board details
+
+const RESETS = ['Unknown', 'Power switched on', 'Reset button', 'Restarted by the software', 'Crash', 'Watchdog (interrupt)',
+  'Watchdog (task)', 'Watchdog (other)', 'Woke from deep sleep', 'Supply voltage dropped too low', 'SDIO'];
+const size = b => b >= 1048576 ? (b / 1048576).toFixed(2) + ' MB' : b >= 1024 ? (b / 1024).toFixed(1) + ' KB' : b + ' bytes';
+const share = (used, total) => size(used) + ' of ' + size(total) + ' (' + Math.round(100 * used / total) + '%)';
+function since(s) {
+  const d = s / 86400 | 0, hr = s / 3600 % 24 | 0, m = s / 60 % 60 | 0;
+  return (d ? d + ' d ' : '') + (d || hr ? hr + ' h ' : '') + m + ' min';
+}
+function showBoard(b) {
+  const signal = b.rssi > -60 ? 'strong' : b.rssi > -75 ? 'fair' : 'weak';
+  const groups = [
+    ['Processor', [
+      ['Chip', b.chip + ' revision ' + b.chipRev + ', ' + b.cores + ' cores at ' + b.mhz + ' MHz'],
+      ['Core 0 busy', b.cpu0 + '%', 'Wi-Fi, Bluetooth', b.cpu0],
+      ['Core 1 busy', b.cpu1 + '%', 'Machine control, web page, MQTT', b.cpu1],
+      ['Tasks', b.tasks],
+      ['Spare stack', 'Control ' + size(b.stackControl) + ', cat sensor ' + size(b.stackCat) + ', network ' + size(b.stackLoop), 'Lowest since start'],
+    ]],
+    ['Memory', [
+      ['In use', share(b.heapSize - b.heapFree, b.heapSize), '', 100 * (b.heapSize - b.heapFree) / b.heapSize],
+      ['Least free since start', size(b.heapMin)],
+      ['Largest free block', size(b.heapBlock)],
+      ['PSRAM', b.psram ? size(b.psram) : 'None'],
+    ]],
+    ['Storage', [
+      ['Flash chip', size(b.flashSize) + ' at ' + b.flashMhz + ' MHz'],
+      ['Firmware', share(b.appUsed, b.appSlot), 'Slot ' + b.appPart + '. An update must fit in it.', 100 * b.appUsed / b.appSlot],
+      ['Files', share(b.fsUsed, b.fsSize), 'Programs and cleaning settings', 100 * b.fsUsed / b.fsSize],
+      ['Settings store', b.nvsUsed + ' of ' + b.nvsSize + ' entries', 'Wi-Fi, MQTT and time zone', 100 * b.nvsUsed / b.nvsSize],
+    ]],
+    ['Network', [
+      ['Wi-Fi', b.wifiUp ? 'Connected to ' + b.ssid : 'Not connected'],
+      ...(b.wifiUp ? [
+        ['Signal', b.rssi + ' dBm, ' + signal],
+        ['Channel', b.channel],
+        ['Access point', b.bssid],
+        ['IP address', b.ip],
+        ['Subnet mask', b.mask],
+        ['Gateway', b.gateway],
+        ['DNS server', b.dns],
+      ] : []),
+      ['Name', b.hostname + '.local'],
+      ['Wi-Fi MAC', b.mac],
+      ['Bluetooth MAC', b.btMac],
+      ['Setup network', b.ap ? 'On, ' + b.apClients + (b.apClients === 1 ? ' device' : ' devices') + ' joined' : 'Off'],
+      ['Bluetooth setup', b.ble ? 'On' : 'Off'],
+      ['MQTT', b.mqtt ? 'Connected' : 'Not connected'],
+      ['Clock', b.timeSync < 0 ? 'Not set yet' : 'Set ' + ago(b.timeSync)],
+    ]],
+    ['Software', [
+      ['Firmware version', b.version],
+      ['Built', b.built],
+      ['Arduino core', b.core],
+      ['ESP-IDF', b.sdk],
+      ['Running for', since(b.uptime)],
+      ['Last restart', RESETS[b.reset] || 'Code ' + b.reset],
+    ]],
+  ];
+  $('board').replaceChildren(...groups.map(([name, rows]) => h('fieldset', {},
+    h('legend', {}, name),
+    h('dl', {}, rows.map(([k, v, note, pc]) => h('div', {},
+      h('dt', {}, k, note ? h('small', {}, note) : ''),
+      h('dd', {}, String(v)),
+      pc === undefined ? '' : h('div', {class: 'use' + (pc > 85 ? ' high' : ''), style: '--pc:' + Math.min(100, pc).toFixed(1) + '%'})))))));
+}
+let boardRun = 0;
+async function boardLoop(run = ++boardRun) {    // a new call ends the old round
+  if (run !== boardRun || location.hash !== '#settings') return;
+  try { const b = await api('board'); if (run === boardRun) showBoard(b); }
+  catch (e) { $('board').replaceChildren(h('p', {}, 'Board details are not available' + (e.answered ? ' here.' : ' right now.'))); }
+  setTimeout(() => boardLoop(run), document.hidden ? 10000 : 3000);
+}
+
 // ---------------------------------------------------------------- set up the page
 
 function route() {
@@ -550,7 +625,7 @@ function route() {
   for (const a of all('nav a')) a.hash === '#' + id ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   scrollTo(0, 0);
   if (id === 'programs' && !editing) loadTask();
-  if (id === 'settings') loadSettings();
+  if (id === 'settings') { loadSettings(); boardLoop(); }
 }
 for (const sel of [$('selected'), $('cfg').catTask, $('cfg').powerTask]) {
   if (sel.name === 'powerTask') sel.add(new Option('Do nothing', 0));

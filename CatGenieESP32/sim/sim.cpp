@@ -53,6 +53,15 @@ static void serve(int c, Genie &g, SimHal &h) {
   Reply r;
   if (path == "/") path = "/index.html";
   if (path == "/api/system") r.body = post ? "{\"ok\":true}" : "{\"sim\":true,\"version\":\"simulator\",\"ssid\":\"\",\"ip\":\"localhost\",\"rssi\":0,\"tz\":\"EST5EDT,M3.2.0,M11.1.0\",\"mqttHost\":\"\",\"mqttPort\":1883,\"mqttUser\":\"\",\"mqttPub\":\"/home/openhab/cat\",\"mqttSub\":\"/home/cat\",\"mqttOk\":false,\"ap\":false}";
+  // Typical values from a real board, so the Board section can be seen here.
+  else if (path == "/api/board" && !post) r.body = "{\"chip\":\"ESP32-D0WD-V3 (simulated)\",\"chipRev\":3,\"cores\":2,\"mhz\":240,\"cpu0\":7,\"cpu1\":2,"
+    "\"tasks\":19,\"stackControl\":9312,\"stackCat\":2380,\"stackLoop\":5120,\"heapSize\":296000,\"heapFree\":181000,\"heapMin\":162000,"
+    "\"heapBlock\":110580,\"psram\":0,\"flashSize\":4194304,\"flashMhz\":80,\"appPart\":\"app0\",\"appSlot\":1966080,\"appUsed\":1280000,"
+    "\"fsSize\":196608,\"fsUsed\":24576,\"nvsUsed\":31,\"nvsSize\":630,\"uptime\":93780,\"reset\":1,"
+    "\"version\":\"simulator\",\"built\":\"" __DATE__ " " __TIME__ "\",\"sdk\":\"v4.4.7\",\"core\":\"2.0.17\",\"wifiUp\":1,"
+    "\"ssid\":\"Home\",\"bssid\":\"AA:BB:CC:00:11:22\",\"channel\":6,\"rssi\":-58,\"ip\":\"192.168.1.50\",\"mask\":\"255.255.255.0\","
+    "\"gateway\":\"192.168.1.1\",\"dns\":\"192.168.1.1\",\"hostname\":\"catgenie\",\"mac\":\"24:0A:C4:00:00:01\",\"btMac\":\"24:0A:C4:00:00:03\","
+    "\"ap\":0,\"apClients\":0,\"ble\":0,\"mqtt\":0,\"timeSync\":-1}";
   else if (path == "/api/sim" && post) {
     auto p = parseForm(body);
     bool on = p["on"] == "1";

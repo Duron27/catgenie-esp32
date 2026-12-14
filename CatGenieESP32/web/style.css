@@ -157,6 +157,8 @@ details.vblock{border:1px solid var(--line);border-radius:12px;margin:8px 0;padd
 .part.live{box-shadow:inset 0 0 0 2px var(--accent)}
 
 form{background:var(--card);border-radius:var(--r);padding:8px 22px 20px;margin-bottom:16px}
+#board>p{color:var(--dim);padding:20px 0 4px}#board dl>div:first-child{padding-top:0}
+.use{grid-column:1/-1;height:6px;border-radius:3px;background:linear-gradient(90deg,var(--accent) var(--pc),var(--card2) var(--pc))}.use.high{background:linear-gradient(90deg,var(--bad) var(--pc),var(--card2) var(--pc))}
 fieldset{border:0;margin:0;padding:20px 0;display:grid;grid-template-columns:200px 1fr;gap:6px 32px;min-width:0}
 fieldset+fieldset{border-top:1px solid var(--line)}
 legend{float:left;font-weight:700;font-size:1.05rem;padding:0}

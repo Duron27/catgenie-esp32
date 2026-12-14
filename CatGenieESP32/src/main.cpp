@@ -11,6 +11,11 @@
 #include <WiFi.h>
 #include <Wire.h>
 #include <driver/rmt.h>
+#include <esp_arduino_version.h>
+#include <esp_freertos_hooks.h>
+#include <esp_mac.h>
+#include <esp_ota_ops.h>
+#include <nvs.h>
 #include <esp_sntp.h>
 #include <esp_task_wdt.h>
 #include "api.h"
@@ -310,6 +315,77 @@ static void systemGet() {
   reply(r);
 }
 
+// ---------------------------------------------------------------- board information
+
+// Processor use: every 1 ms tick, each core notes whether it was doing anything but idling.
+static TaskHandle_t idleTask[2], controlHandle, catHandle;
+static volatile uint32_t tickAll[2], tickBusy[2];
+static uint8_t cpuUse[2];                            // percent over the last 2 s
+static void IRAM_ATTR tick0() { tickAll[0]++; if (xTaskGetCurrentTaskHandleForCPU(0) != idleTask[0]) tickBusy[0]++; }
+static void IRAM_ATTR tick1() { tickAll[1]++; if (xTaskGetCurrentTaskHandleForCPU(1) != idleTask[1]) tickBusy[1]++; }
+static void cpuStart() {
+  for (int c = 0; c < 2; c++) idleTask[c] = xTaskGetIdleTaskHandleForCPU(c);
+  esp_register_freertos_tick_hook_for_cpu(tick0, 0);
+  esp_register_freertos_tick_hook_for_cpu(tick1, 1);
+}
+static void cpuLoop() {
+  static uint32_t at = 0, all[2], busy[2];
+  if (millis() - at < 2000) return;
+  at = millis();
+  for (int c = 0; c < 2; c++) {
+    uint32_t a = tickAll[c], b = tickBusy[c];
+    if (a != all[c]) cpuUse[c] = 100 * (b - busy[c]) / (a - all[c]);
+    all[c] = a; busy[c] = b;
+  }
+}
+
+static std::string macStr(esp_mac_type_t type) {
+  uint8_t m[6];
+  char s[18];
+  esp_read_mac(m, type);
+  snprintf(s, sizeof s, "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
+  return s;
+}
+
+static void boardGet() {
+  std::string j = "{";
+  auto num = [&](const char *k, long long v) { j += jsonStr(k) + ":" + std::to_string(v) + ","; };
+  auto str = [&](const char *k, const std::string &v) { j += jsonStr(k) + ":" + jsonStr(v) + ","; };
+  auto ip = [&](const char *k, IPAddress a) { str(k, a.toString().c_str()); };
+  str("chip", ESP.getChipModel()); num("chipRev", ESP.getChipRevision()); num("cores", ESP.getChipCores());
+  num("mhz", ESP.getCpuFreqMHz()); num("cpu0", cpuUse[0]); num("cpu1", cpuUse[1]);
+  num("tasks", uxTaskGetNumberOfTasks());
+  num("stackControl", uxTaskGetStackHighWaterMark(controlHandle));
+  num("stackCat", uxTaskGetStackHighWaterMark(catHandle));
+  num("stackLoop", uxTaskGetStackHighWaterMark(nullptr));
+  num("heapSize", ESP.getHeapSize()); num("heapFree", ESP.getFreeHeap());
+  num("heapMin", ESP.getMinFreeHeap()); num("heapBlock", ESP.getMaxAllocHeap()); num("psram", ESP.getPsramSize());
+  num("flashSize", ESP.getFlashChipSize()); num("flashMhz", ESP.getFlashChipSpeed() / 1000000);
+  auto *part = esp_ota_get_running_partition();
+  str("appPart", part ? part->label : ""); num("appSlot", part ? part->size : 0); num("appUsed", ESP.getSketchSize());
+  num("fsSize", LittleFS.totalBytes()); num("fsUsed", LittleFS.usedBytes());
+  nvs_stats_t nvs{};
+  nvs_get_stats(nullptr, &nvs);
+  num("nvsUsed", nvs.used_entries); num("nvsSize", nvs.total_entries);
+  num("uptime", esp_timer_get_time() / 1000000); num("reset", esp_reset_reason());
+  str("version", FW_VERSION); str("built", __DATE__ " " __TIME__); str("sdk", ESP.getSdkVersion());
+  char core[16];
+  snprintf(core, sizeof core, "%d.%d.%d", ESP_ARDUINO_VERSION_MAJOR, ESP_ARDUINO_VERSION_MINOR, ESP_ARDUINO_VERSION_PATCH);
+  str("core", core);
+  bool up = WiFi.status() == WL_CONNECTED;
+  num("wifiUp", up); str("ssid", up ? WiFi.SSID().c_str() : ""); str("bssid", up ? WiFi.BSSIDstr().c_str() : "");
+  num("channel", up ? WiFi.channel() : 0); num("rssi", up ? WiFi.RSSI() : 0);
+  ip("ip", WiFi.localIP()); ip("mask", WiFi.subnetMask()); ip("gateway", WiFi.gatewayIP()); ip("dns", WiFi.dnsIP());
+  str("hostname", WiFi.getHostname() ? WiFi.getHostname() : ""); str("mac", macStr(ESP_MAC_WIFI_STA)); str("btMac", macStr(ESP_MAC_BT));
+  num("ap", apOn); num("apClients", apOn ? WiFi.softAPgetStationNum() : 0); num("ble", bleOn);
+  num("mqtt", mqtt.connected());
+  num("timeSync", lastSync ? (long)(time(nullptr) - lastSync) : -1L);
+  j.back() = '}';
+  Reply r;
+  r.body = j;
+  reply(r);
+}
+
 static std::string systemSet(Params p) {
   for (auto &s : SETTINGS) if (p.count(s.key) && p[s.key].size() > s.max) return std::string(s.key) + " is too long";
   if (p.count("pass") && p["pass"].size() < 8) return "Wi-Fi password needs at least 8 characters";
@@ -325,6 +401,7 @@ static void handle() {
   std::string path = web.uri().c_str(), body = post ? web.arg("plain").c_str() : "";
   if (post && !postAllowed()) return reply(apiResult("Request refused"));
   if (path == "/api/system") { if (post) reply(apiResult(systemSet(parseForm(body)))); else systemGet(); return; }
+  if (path == "/api/board" && !post) return boardGet();
   Reply r;
   bool found;
   { Lock l; found = apiHandle(genie, post, path, body, r); }
@@ -558,8 +635,9 @@ void setup() {
   genieMutex = xSemaphoreCreateMutex();
   genie.begin(millis());
   esp_task_wdt_init(8, true);
-  xTaskCreatePinnedToCore(controlTask, "control", 12288, nullptr, 5, nullptr, 1);
-  xTaskCreatePinnedToCore(catSensorTask, "cat", 4096, nullptr, 1, nullptr, 1);
+  xTaskCreatePinnedToCore(controlTask, "control", 12288, nullptr, 5, &controlHandle, 1);
+  xTaskCreatePinnedToCore(catSensorTask, "cat", 4096, nullptr, 1, &catHandle, 1);
+  cpuStart();
 
   prefs.remove("admin");                             // the page password of 2.4.0 and before
   mqttHost = setting("mqttHost"); mqttSub = setting("mqttSub"); mqttPub = setting("mqttPub");
@@ -591,6 +669,7 @@ void setup() {
 void loop() {
   wifiLoop();
   bleLoop();
+  cpuLoop();
   web.handleClient();
   mqttLoop();
   if (restartAt && (int32_t)(millis() - restartAt) >= 0) { { Lock l; genie.allOff(); } ESP.restart(); }
