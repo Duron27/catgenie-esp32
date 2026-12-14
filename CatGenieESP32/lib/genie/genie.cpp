@@ -64,6 +64,8 @@ std::string Config::set(const Params &p) {
   }
   if (p.count("valveCheck")) n.valveCheck = p.at("valveCheck") == "1";
   if (p.count("fuseCheck")) n.fuseCheck = p.at("fuseCheck") == "1";
+  if (p.count("catLow")) n.catLow = p.at("catLow") == "1";
+  if (p.count("probe")) n.probe = p.at("probe") == "1";
   if (!(n.sensService < n.sensFree && n.sensFree < n.sensFull))
     return "Water sensor levels must rise: dirty, empty, full";
   *this = n;
@@ -73,13 +75,16 @@ std::string Config::set(const Params &p) {
 std::string Config::text() const {
   std::string s;
   for (auto &f : FIELDS) s += std::string(f.name) + "=" + std::to_string(this->*f.v) + "&";
-  return s + "valveCheck=" + (valveCheck ? "1" : "0") + "&fuseCheck=" + (fuseCheck ? "1" : "0");
+  return s + "valveCheck=" + (valveCheck ? "1" : "0") + "&fuseCheck=" + (fuseCheck ? "1" : "0") +
+         "&catLow=" + (catLow ? "1" : "0") + "&probe=" + (probe ? "1" : "0");
 }
 
 std::string Config::json() const {
   std::string s = "{";
   for (auto &f : FIELDS) s += jsonStr(f.name) + ":" + std::to_string(this->*f.v) + ",";
-  return s + "\"valveCheck\":" + (valveCheck ? "true" : "false") + ",\"fuseCheck\":" + (fuseCheck ? "true" : "false") + "}";
+  auto b = [](bool v) { return v ? "true" : "false"; };
+  return s + "\"valveCheck\":" + b(valveCheck) + ",\"fuseCheck\":" + b(fuseCheck) +
+         ",\"catLow\":" + b(catLow) + ",\"probe\":" + b(probe) + "}";
 }
 
 // ---------------------------------------------------------------- outputs
@@ -113,6 +118,7 @@ void Genie::begin(uint32_t nowMs) {
   everythingOff();
   auto c = hal.load("config");
   if (!c.empty()) cfg.set(parseForm(c));
+  hal.sensorSetup(cfg.catLow, cfg.probe);
   savedState = atoi(hal.load("state").c_str());
   if (savedState < 0 || savedState > 3) savedState = 0;
   err = ERR_POWER_UP;
@@ -139,7 +145,7 @@ void Genie::tick(uint32_t nowMs) {
 }
 
 void Genie::trackCat() {
-  bool seen = hal.catSeen();
+  bool seen = hal.catSeen() != cfg.catLow;
   if (seen != catNow) { catNow = seen; catEdge = now; }
   if (catIn && now - catLast > 60000) { catIn = false; changed(); }
   if (!seen || now - catEdge < 20) return;       // 20 ms debounce
@@ -463,6 +469,7 @@ std::string Genie::setConfig(const Params &p) {
   if (state) return "Settings cannot change during cleaning";
   auto e = cfg.set(p);
   if (!e.empty()) return e;
+  hal.sensorSetup(cfg.catLow, cfg.probe);
   return hal.save("config", cfg.text()) ? "" : "Could not save settings";
 }
 

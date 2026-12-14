@@ -68,15 +68,31 @@ public:
   bool dryerOk() override { return true; }
   bool catSeen() override { return false; }
 #else
+  // A metal probe gets power from the LED pin only while it is read, about a
+  // millisecond at a time: steady DC corrodes the probe. Wired without a divider.
   int waterSensor() override {
-    if (!ledOn) { digitalWrite(PIN_WATER_LED, HIGH); ledOn = true; delay(50); smooth = -1; }
     uint32_t mv = 0;
-    for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(PIN_WATER_SENSOR);
+    if (probe) {
+      digitalWrite(PIN_WATER_LED, HIGH);
+      delayMicroseconds(300);
+      for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(PIN_WATER_SENSOR);
+      digitalWrite(PIN_WATER_LED, LOW);
+    } else {
+      if (!ledOn) { digitalWrite(PIN_WATER_LED, HIGH); ledOn = true; delay(50); smooth = -1; }
+      for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(PIN_WATER_SENSOR);
+    }
     // Same 0..1023 scale as the original 3.3 V, 10 bit converter.
-    float v = min(1023.0f, mv / 8 * WATER_DIVIDER / 3300.0f * 1023.0f);
+    float v = min(1023.0f, mv / 8 * (probe ? 1.0f : WATER_DIVIDER) / 3300.0f * 1023.0f);
     smooth = smooth < 0 ? v : 0.8f * v + 0.2f * smooth;
-    if (idle) { digitalWrite(PIN_WATER_LED, LOW); ledOn = false; }
+    if (idle && ledOn) { digitalWrite(PIN_WATER_LED, LOW); ledOn = false; }
     return (int)smooth;
+  }
+  // A module that pulls low for a cat gets a pull-down, so an unplugged
+  // sensor still reads as "cat present" and blocks cleaning.
+  void sensorSetup(bool catLow, bool isProbe) override {
+    pinMode(PIN_CAT_SENSOR, catLow ? INPUT_PULLDOWN : INPUT_PULLUP);
+    if (isProbe && !probe) { digitalWrite(PIN_WATER_LED, LOW); ledOn = false; smooth = -1; }
+    probe = isProbe;
   }
   bool waterValveOn() override { return millis() - valveLow < 100; }
   bool dryerOk() override { return millis() - fuseLow < 100; }
@@ -111,7 +127,7 @@ public:
   }
 
 private:
-  bool ledOn = false;
+  bool ledOn = false, probe = false;
   float smooth = -1;
   uint32_t fuseLow = 0x80000000, valveLow = 0x80000000;
 

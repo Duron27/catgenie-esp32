@@ -11,7 +11,9 @@ struct Hal {
   virtual int waterSensor() = 0;                // 0..1023, same scale as the original
   virtual bool waterValveOn() = 0;              // valve really has power
   virtual bool dryerOk() = 0;                   // heater thermal fuse intact
-  virtual bool catSeen() = 0;
+  virtual bool catSeen() = 0;                   // raw pin: true = signal high
+  // Sensor kinds from the settings, applied at start-up and on every change.
+  virtual void sensorSetup(bool catLow, bool probe) { (void)catLow; (void)probe; }
   virtual int minuteOfDay() = 0;                // local time, -1 if unknown
   virtual std::string load(const std::string &name) = 0;
   virtual bool save(const std::string &name, const std::string &data) = 0;
@@ -30,6 +32,8 @@ struct Config {
   int quiet1From = 0, quiet1To = 0, quiet2From = 0, quiet2To = 0;   // minute of day
   bool valveCheck = true;   // valve feedback is wired
   bool fuseCheck = true;    // dryer fuse sensor is wired
+  bool catLow = false;      // cat sensor module pulls its output low for a cat
+  bool probe = false;       // water sensor is a metal probe, not the original optical one
   int sensService = 350, sensFree = 580, sensFull = 850;
   std::string set(const Params &p);             // returns an error or ""; unchanged on error
   std::string text() const;                     // storable with parseForm

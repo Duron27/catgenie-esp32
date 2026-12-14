@@ -13,10 +13,10 @@
 | Relay | GPIO | Load |
 |---|---|---|
 | K1 | 33 | Water valve |
-| K2 | 32 | Dryer fan and heater, **through a separate relay or contactor rated for the heater** |
+| K2 | 32 | Bowl motor power |
 | K3 | 13 | Drain pump |
 | K4 | 12 | Bowl direction |
-| K5 | 21 | Bowl motor power |
+| K5 | 21 | Dryer fan and heater, **through a separate relay or contactor rated for the heater** |
 | K6 | 19 | Scoop motor power |
 | K7 | 18 | Dosage pump |
 | K8 | 5 | Scoop direction |
@@ -39,6 +39,21 @@ The schematic's capacitor and resistor values are for 230 V. The original author
 | Buzzer | 22 | Optional, through a transistor |
 
 Avoid IO2 and IO15; they affect how the board starts.
+
+### Other sensor kinds
+
+Two switches under Settings > Sensors let you use simpler sensors instead of the original ones.
+
+**Cat sensor pulls low.** For a ready-made module (an IR obstacle sensor, for example) whose output goes low when it sees something. Connect its output straight to IO27, but only if the output stays at 3.3 V or below: power the module from 3.3 V, or put a 10k + 20k divider on its output when it runs on 5 V. IO27 then gets a pull-down, so an unplugged sensor still reads as a cat and blocks cleaning. Nothing goes on IO23.
+
+**Metal probe water sensor.** Two metal probes at the full-water height, instead of the optical sensor:
+
+- Probe A: IO26, through a 330 ohm resistor. The firmware powers it for about a millisecond per reading, never steadily.
+- Probe B: IO34, with a 10k resistor from IO34 to GND. No divider: the probe never gets more than 3.3 V.
+- Use titanium, graphite or 316 (A4) stainless. Plain steel rusts.
+- Readings are low numbers on the 0-1023 scale (0.35 V is about 108). Start with dirty 60, empty 78 and full 108, then check against the live reading with the bowl dry and with water touching both probes.
+
+A probe only knows "touching water" or not, so it cannot see a dirty sensor the way the optical one does. A reading above "dirty" with a dry bowl means water is standing at the probes or something is bridging them.
 
 ## Overflow cut-off
 

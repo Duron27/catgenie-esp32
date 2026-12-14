@@ -36,6 +36,7 @@ Wiring is in [docs/WIRING.md](docs/WIRING.md). Read it before connecting anythin
 - The clock comes from the internet (NTP: pool.ntp.org, Cloudflare, NIST). Until it is set, quiet hours are ignored.
 - MQTT messages keep the original format. `CATProgram@5` is automatic, `1` to `4` select that program.
 - The cat sensor is not watched during a cleaning cycle, as in the original.
+- A ready-made cat sensor module that pulls low, and a metal probe water sensor, can be used instead of the original sensors. See [docs/WIRING.md](docs/WIRING.md).
 
 ## Layout
 

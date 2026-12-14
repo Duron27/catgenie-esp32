@@ -24,7 +24,9 @@ struct Rig : Hal {
   int waterSensor() override { return p.sensor(); }
   bool waterValveOn() override { return p.valveOn(); }
   bool dryerOk() override { return !p.out[OUT_DRYER] || !p.fuseBlown; }
-  bool catSeen() override { return cat; }
+  bool catSeen() override { return cat != catLow; }      // the pin, as the module drives it
+  bool catLow = false, probe = false;
+  void sensorSetup(bool l, bool pr) override { catLow = l; probe = pr; }
   int minuteOfDay() override { return minute; }
   std::string load(const std::string &n) override { return disk[n]; }
   bool save(const std::string &n, const std::string &d) override { saves++; disk[n] = d; return true; }
@@ -184,6 +186,16 @@ int main() {
     r.p.fuseBlown = true;
     for (int i = 0; i < 2; i++) { g.serviceOutput("dryer", "on"); r.run(g, 4); CHECK(!r.p.out[OUT_DRYER] && g.error() == ERR_DRYER_FUSE); }
     g.serviceOutput("drain", "on"); g.setService(false); CHECK(!r.anyOn()); }
+
+  // --- a cat sensor module that pulls low, and the metal probe setting
+  { Rig r; Genie g(r); g.begin(r.t); g.clearError();
+    CHECK(g.setConfig(parseForm("catLow=1&probe=1&sensService=60&sensFree=78&sensFull=108")).empty());
+    CHECK(r.catLow && r.probe && r.disk["config"].find("catLow=1&probe=1") != std::string::npos);
+    r.run(g, 1); CHECK(g.statusJson().find("\"cat\":false") != std::string::npos && g.start(1).empty());
+    g.stop(); r.run(g, 70); r.cat = true; r.run(g, 1);
+    CHECK(g.statusJson().find("\"cat\":true") != std::string::npos && !g.start(1).empty());
+    Rig r2; r2.disk = r.disk; Genie g2(r2); g2.begin(r2.t); CHECK(r2.catLow && r2.probe && g2.cfg.catLow);
+    CHECK(g.setConfig(parseForm("catLow=0&probe=0")).empty() && !r.catLow && !r.probe); }
 
   // --- dirty sensor, clock wrap-around, settings, MQTT, API
   { Rig r; Genie g(r); g.begin(r.t); g.clearError(); r.p.level = 0.7; r.run(g, 1190); CHECK(!g.error());
