@@ -460,6 +460,9 @@ static void boardGet() {
   str("chip", ESP.getChipModel()); num("chipRev", ESP.getChipRevision()); num("cores", ESP.getChipCores());
   num("mhz", ESP.getCpuFreqMHz()); num("cpu0", cpuUse[0]); num("cpu1", cpuUse[1]);
   num("tasks", uxTaskGetNumberOfTasks());
+  // Inputs for the board picture. Relay states come from /api/status.
+  num("valveFb", hal.waterValveOn()); num("fuseOk", hal.dryerOk()); num("button", !digitalRead(PIN_BUTTON));
+  num("ledFlash", genie.error() != 0 || apOn);
   j += procsJson() + ",";
   num("stackControl", uxTaskGetStackHighWaterMark(controlHandle));
   num("stackCat", uxTaskGetStackHighWaterMark(catHandle));

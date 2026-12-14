@@ -499,7 +499,6 @@ async function loadSettings() {
     $('sync').textContent = 'The clock is set from internet time servers. ' +
       (s.timeSync === undefined ? '' : s.timeSync < 0 ? 'It has not been set yet.' : 'Last set ' + ago(s.timeSync) + '.');
     $('mqttState').textContent = !s.mqttHost ? 'Off.' : s.mqttOk ? 'Connected to ' + s.mqttHost + '.' : 'Not connected to ' + s.mqttHost + '.';
-    $('version').textContent = 'Installed version: ' + s.version;
     $('sim').hidden = !s.sim;
   } catch (e) { toast('Could not load the settings.'); }
 }
@@ -604,7 +603,7 @@ function showBoard(b) {
       ['Clock', b.timeSync < 0 ? 'Not set yet' : 'Set ' + ago(b.timeSync)],
     ]],
     ['Software', [
-      ['Firmware version', b.version],
+      ['Installed version', b.version],
       ['Built', b.built],
       ['Arduino core', b.core],
       ['ESP-IDF', b.sdk],
@@ -612,14 +611,92 @@ function showBoard(b) {
       ['Last restart', RESETS[b.reset] || 'Code ' + b.reset],
     ]],
   ];
-  const sets = groups.map(([name, rows]) => h('fieldset', {},
-    h('legend', {}, name),
-    h('dl', {}, rows.map(([k, v, note, pc]) => h('div', {},
-      h('dt', {}, k, note ? h('small', {}, note) : ''),
-      h('dd', {}, String(v)),
-      pc === undefined ? '' : h('div', {class: 'use' + (pc > 85 ? ' high' : ''), style: '--pc:' + Math.min(100, pc).toFixed(1) + '%'}))))));
+  const dl = rows => rows.map(([k, v, note, pc]) => h('div', {},
+    h('dt', {}, k, note ? h('small', {}, note) : ''),
+    h('dd', {}, String(v)),
+    pc === undefined ? '' : h('div', {class: 'use' + (pc > 85 ? ' high' : ''), style: '--pc:' + Math.min(100, pc).toFixed(1) + '%'})));
+  // Software sits with the update controls, in its own form, so a chosen file is not lost on refresh.
+  $('swInfo').replaceChildren(...dl(groups.pop()[1]));
+  const sets = groups.map(([name, rows]) => h('fieldset', {}, h('legend', {}, name), h('dl', {}, dl(rows))));
   if (b.procs) sets.splice(1, 0, processes(b));
+  sets.unshift(boardPicture(b, st || {out: {}}));
   $('board').replaceChildren(...sets);
+}
+
+// ---------------------------------------------------------------- board picture
+
+// K1 to K8 from top to bottom, as on the board, with what each relay switches on this machine.
+const RELAYS = [['K1', 33, 'scoopDir', 'Scoop direction', 'up', 'down'], ['K2', 32, 'bowlDir', 'Bowl direction', 'clockwise', 'anticlockwise'],
+  ['K3', 13, 'scoop', 'Scoop motor'], ['K4', 12, 'bowl', 'Bowl motor'], ['K5', 21, 'dryer', 'Dryer'],
+  ['K6', 19, 'water', 'Water valve'], ['K7', 18, 'dose', 'Soap pump'], ['K8', 5, 'drain', 'Drain pump']];
+// The pin header, laid out as printed on the board.
+const HEADER = [['IO22', 'IO26', 'IO34', 'IO39', 'NC', 'NC', 'IO35', 'IO15', 'IO14', 'GND', 'GND'],
+  ['IO23', 'IO27', 'GND', 'IO36', 'NC', 'NC', 'NC', 'IO04', 'IO02', '3V3', '3V3']];
+function pinUse(p, b, s) {                       // [what is connected, reading, in use, reading is "on"]
+  const kind = s.catKind, probe = cfg && cfg.probe;
+  switch (p) {
+    case 'IO22': return kind === 2 ? ['VL53L0X clock', s.catMm >= 0 ? s.catMm + ' mm' : 'no answer', 1, s.cat] : ['Buzzer', 'optional', 1];
+    case 'IO23': return kind === 2 ? ['VL53L0X data', '', 1] : ['Cat sensor light', kind === 1 ? 'pulsing' : 'off', kind === 1, kind === 1];
+    case 'IO26': return [probe ? 'Water probe power' : 'Water sensor light', '', 1];
+    case 'IO27': return ['Cat sensor', kind === 1 ? (s.cat ? 'cat seen' : 'clear') : 'not used', kind === 1, kind === 1 && s.cat];
+    case 'IO34': return ['Water sensor', 'reads ' + (s.water ?? '–'), 1];
+    case 'IO35': return ['Dryer fuse check', b.fuseOk ? 'power seen' : 'no power', 1, b.fuseOk];
+    case 'IO36': return ['Water valve check', b.valveFb ? 'power seen' : 'no power', 1, b.valveFb];
+    case 'IO04': return ['Start button', b.button ? 'pressed' : 'not pressed', 1, b.button];
+    case 'GND': return ['Ground', '', 0];
+    case '3V3': return ['3.3 V out', '', 0];
+    case 'NC': return ['Not connected', '', 0];
+    default: return ['Free', '', 0];
+  }
+}
+function boardPicture(b, s) {
+  const o = s.out || {}, on = '#3ddc84', g = [];
+  g.push('<rect x="280" y="40" width="360" height="680" rx="12" fill="#161b21"/>');
+  // ESP32 module and reset button
+  g.push('<rect x="500" y="8" width="112" height="118" rx="4" fill="#2a3038"/><rect x="508" y="40" width="96" height="78" rx="3" fill="#c3c9d0"/>' +
+    '<text x="556" y="86" text-anchor="middle" font-size="17" font-weight="700" fill="#2a3038">ESP32</text>' +
+    '<rect x="455" y="50" width="22" height="22" rx="3" fill="#3a414b"/><circle cx="466" cy="61" r="6" fill="#111"/>' +
+    '<text x="466" y="38" text-anchor="middle" font-size="13" fill="#8b96a3">Reset</text>');
+  RELAYS.forEach(([k, io, key, name, onWord, offWord], i) => {
+    const y = 58 + i * 82, live = !!o[key];
+    g.push(`<rect x="288" y="${y}" width="44" height="66" rx="3" fill="#22272e"/>` +
+      [0, 1, 2].map(n => `<circle cx="310" cy="${y + 13 + n * 20}" r="7" fill="#aab2bb"/><path d="M304 ${y + 13 + n * 20}h12" stroke="#555" stroke-width="2"/>`).join('') +
+      `<rect x="340" y="${y + 3}" width="96" height="60" rx="4" fill="#0c0f13" stroke="${live ? on : '#39404a'}" stroke-width="${live ? 3 : 1.5}"/>` +
+      `<text x="388" y="${y + 38}" text-anchor="middle" font-size="14" fill="#5d6773">${k}</text>` +
+      `<circle cx="452" cy="${y + 33}" r="7" fill="${live ? on : '#2c323a'}"${live ? ' filter="url(#glow)"' : ''}/>` +
+      `<text x="266" y="${y + 24}" text-anchor="end" font-size="21" font-weight="700" fill="currentColor">${k} ${name}</text>` +
+      `<text x="266" y="${y + 50}" text-anchor="end" font-size="16" fill="${live ? on : '#8b96a3'}">IO${String(io).padStart(2, '0')} · ` +
+      (onWord ? (live ? 'on, ' + onWord : 'off, ' + offWord) : live ? 'on' : 'off') + '</text>');
+  });
+  // optocouplers, as on the board
+  for (const y of [120, 280, 515, 625]) g.push(`<rect x="478" y="${y}" width="40" height="18" rx="2" fill="#0c0f13"/><rect x="478" y="${y + 24}" width="40" height="18" rx="2" fill="#0c0f13"/>`);
+  // pin header
+  HEADER.forEach((row, r) => row.forEach((p, c) => {
+    const used = pinUse(p, b, s)[2];
+    g.push(`<rect x="${486 + c * 12}" y="${330 + r * 14}" width="9" height="9" fill="${used ? '#e0b85a' : '#59616b'}"/>`);
+  }));
+  g.push('<path d="M486 362V730" stroke="#d24b43" stroke-width="2"/>');
+  g.push('<text x="560" y="470" text-anchor="middle" font-size="15" fill="#8b96a3">T-Relay-8</text>');
+  // status light, USB and power
+  const led = b.ledFlash ? 'blink' : '';
+  g.push(`<circle class="${led}" cx="610" cy="640" r="8" fill="#ff3b30" filter="url(#glow)"/>` +
+    '<rect x="618" y="560" width="26" height="40" rx="6" fill="#9aa3ad"/>' +
+    '<rect x="586" y="672" width="48" height="40" rx="3" fill="#22272e"/><circle cx="600" cy="692" r="7" fill="#aab2bb"/><circle cx="620" cy="692" r="7" fill="#aab2bb"/>');
+  const note = (y, t1, t2) => g.push(`<text x="660" y="${y}" font-size="20" font-weight="700" fill="currentColor">${t1}</text><text x="660" y="${y + 24}" font-size="16" fill="#8b96a3">${t2}</text>`);
+  note(60, 'ESP32 module', 'Wi-Fi ' + (b.wifiUp ? 'connected' : 'off') + ' · Bluetooth ' + (b.ble ? 'setup on' : 'off'));
+  note(342, 'Pin header', 'Listed below');
+  note(580, 'USB-C', 'Flashing with the T-U2T adapter');
+  note(636, 'IO25 status light', b.ledFlash ? 'Flashing: needs attention' : 'Solid: all is well');
+  note(692, 'Power in', '12 to 24 V DC');
+  const svg = '<svg viewBox="0 0 1000 740" role="img" aria-label="The board with its relays and pins"><defs><filter id="glow" x="-1" y="-1" width="3" height="3">' +
+    '<feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>' + g.join('') + '</svg>';
+  const pic = h('div', {class: 'boardpic'});
+  pic.innerHTML = svg;
+  const cells = HEADER.flat().map(p => {
+    const [what, val, used, live] = pinUse(p, b, s);
+    return h('div', {class: 'pin' + (used ? ' used' : '') + (live ? ' live' : '')}, h('b', {}, p), h('span', {}, what), val ? h('small', {}, val) : '');
+  });
+  return h('fieldset', {class: 'wide'}, h('legend', {}, 'Board'), h('div', {}, pic, h('div', {class: 'pins'}, cells)));
 }
 
 // Task names as the system gives them, in plain words.

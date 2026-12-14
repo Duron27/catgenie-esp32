@@ -159,6 +159,12 @@ details.vblock{border:1px solid var(--line);border-radius:12px;margin:8px 0;padd
 form{background:var(--card);border-radius:var(--r);padding:8px 22px 20px;margin-bottom:16px}
 #board>p{color:var(--dim);padding:20px 0 4px}#board dl>div:first-child{padding-top:0}
 .procs{min-width:0;overflow-x:auto}.procs>p{color:var(--dim);margin-bottom:8px}.procs table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}.procs th{text-align:right;color:var(--dim);font-weight:500;font-size:.85rem;padding:6px 0 6px 14px;border-bottom:1px solid var(--line)}.procs th:first-child,.procs td:first-child{text-align:left;padding-left:0}.procs td{text-align:right;padding:7px 0 7px 14px;border-bottom:1px solid var(--line);vertical-align:top;white-space:nowrap}.procs td:first-child{white-space:normal}.procs tr.sub td:first-child{padding-left:18px;color:var(--dim)}.procs tr.hot td{color:var(--bad);font-weight:600}
+fieldset.wide{grid-template-columns:minmax(0,1fr)}fieldset.wide legend{margin-bottom:12px}
+.boardpic svg{display:block;width:100%;height:auto;color:var(--ink)}.blink{animation:blink 1s steps(1) infinite}@keyframes blink{50%{opacity:.15}}
+.pins{display:grid;grid-template-columns:repeat(11,minmax(76px,1fr));gap:4px;overflow-x:auto;margin-top:10px;padding-bottom:4px}
+.pin{border:1px solid var(--line);border-radius:6px;padding:6px 5px;display:grid;gap:2px;align-content:start;font-size:.78rem;color:var(--dim);min-height:72px}
+.pin b{color:var(--ink);font-size:.85rem}.pin.used{border-color:#e0b85a;background:color-mix(in srgb,#e0b85a 10%,transparent)}.pin.used span{color:var(--ink)}
+.pin small{font-size:.75rem}.pin.live{border-color:var(--ok)}.pin.live small{color:var(--ok);font-weight:600}
 .use{grid-column:1/-1;height:6px;border-radius:3px;background:linear-gradient(90deg,var(--accent) var(--pc),var(--card2) var(--pc))}.use.high{background:linear-gradient(90deg,var(--bad) var(--pc),var(--card2) var(--pc))}
 fieldset{border:0;margin:0;padding:20px 0;display:grid;grid-template-columns:200px 1fr;gap:6px 32px;min-width:0}
 fieldset+fieldset{border-top:1px solid var(--line)}

@@ -64,7 +64,7 @@ static void serve(int c, Genie &g, SimHal &h) {
     "\"version\":\"simulator\",\"built\":\"" __DATE__ " " __TIME__ "\",\"sdk\":\"v4.4.7\",\"core\":\"2.0.17\",\"wifiUp\":1,"
     "\"ssid\":\"Home\",\"bssid\":\"AA:BB:CC:00:11:22\",\"channel\":6,\"rssi\":-58,\"ip\":\"192.168.1.50\",\"mask\":\"255.255.255.0\","
     "\"gateway\":\"192.168.1.1\",\"dns\":\"192.168.1.1\",\"hostname\":\"catgenie\",\"mac\":\"24:0A:C4:00:00:01\",\"btMac\":\"24:0A:C4:00:00:03\","
-    "\"ap\":0,\"apClients\":0,\"ble\":0,\"mqtt\":0,\"timeSync\":-1,"
+    "\"ap\":0,\"apClients\":0,\"ble\":0,\"mqtt\":0,\"timeSync\":-1,\"valveFb\":1,\"fuseOk\":0,\"button\":0,\"ledFlash\":0,"
     "\"procs\":[{\"n\":\"IDLE\",\"c\":1,\"p\":0,\"u\":930,\"m\":1000,\"a\":40,\"idle\":1,\"main\":0,\"s\":-1},"
     "{\"n\":\"IDLE\",\"c\":2,\"p\":0,\"u\":820,\"m\":1000,\"a\":40,\"idle\":1,\"main\":0,\"s\":-1},"
     "{\"n\":\"loopTask\",\"c\":2,\"p\":1,\"u\":170,\"m\":370,\"a\":300,\"idle\":0,\"main\":1,\"s\":3012},"

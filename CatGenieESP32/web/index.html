@@ -222,16 +222,17 @@
       <div class="save"><button class="primary">Save and restart</button></div>
     </form>
 
+
+    <form id="board"><p>Loading board details…</p></form>
+
     <form id="update">
-      <fieldset><legend>Firmware</legend><div class="fields one">
-        <p id="version"></p>
+      <fieldset><legend>Software</legend><div class="fields one">
+        <dl id="swInfo"></dl>
         <input type="file" name="fw" accept=".bin" aria-label="Firmware file" required>
         <progress id="upBar" max="100" value="0" hidden></progress>
       </div></fieldset>
       <div class="save"><button>Install update</button></div>
     </form>
-
-    <form id="board"><p>Loading board details…</p></form>
   </section>
 </main>
 <p id="toast" role="status" hidden></p>
