@@ -1,6 +1,6 @@
 # Wiring
 
-**Mains voltage can kill, and water is nearby.** Unplug before touching anything, use a GFCI outlet, keep the original fuse and earth connections, and have someone qualified check the mains side if you are unsure. CatGenie connectors differ between machines, so check yours against the schematic in `MyCATControl-master/board/CatGenie120-sch.pdf`, sheet 2.
+**Mains voltage can kill, and water is nearby.** Unplug before touching anything, use a GFCI outlet, keep the original fuse and earth connections, and have someone qualified check the mains side if you are unsure. CatGenie connectors differ between machines, so check yours against the [CatGenie 120 schematic](https://github.com/s-simma/MyCATControl/blob/master/board/CatGenie120-sch.pdf) from MyCATControl, sheet 2.
 
 ## Power
 

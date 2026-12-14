@@ -1,6 +1,6 @@
 # CatGenie controller for the LILYGO T-Relay-8 (ESP32)
 
-A port of MyCATControl (Arduino MKR1000) with a new web page. It uses the original cleaning programs unchanged.
+A port of [MyCATControl](https://github.com/s-simma/MyCATControl) by s-simma (Arduino MKR1000) with a new web page. It uses the original cleaning programs unchanged.
 
 **Status:** in use on one CatGenie 120 with the relays connected. The sensors are not wired there yet, so treat it as a test version and stay nearby for the first cleanings.
 
@@ -126,3 +126,7 @@ USB is only needed again if the board no longer starts or cannot reach Wi-Fi.
 - `web` the page, `tasklists` the built-in programs (both compiled into the firmware)
 - `test`, `sim` desktop tests and simulator
 - `docs/WIRING.md` how to connect the board to the machine
+
+## Credits
+
+The cleaning programs in `tasklists/` and the way the control logic works come from [MyCATControl](https://github.com/s-simma/MyCATControl) by s-simma. That project has no licence, so its author has not formally given permission for this use; it will be asked for. The web page, Wi-Fi and Bluetooth setup, resuming after a power cut, the board page and the ESP32 support are new.
