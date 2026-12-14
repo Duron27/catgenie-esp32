@@ -123,7 +123,7 @@ private:
   int water = 0;
 
   void set(Output o, bool on, uint32_t maxS = 0);
-  void motor(Output power, Output dir, int direction, uint32_t maxS = 0); // 0 stop, 1, 2 = dir relay on
+  void motor(Output power, Output dir, int direction, uint32_t maxS = 0); // 0 stop, 1 bowl ccw / arm up, 2 bowl cw / arm down
   void everythingOff();
   void tick100();
   void tick1s();

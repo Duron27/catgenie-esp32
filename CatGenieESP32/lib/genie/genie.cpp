@@ -102,7 +102,8 @@ void Genie::set(Output o, bool on, uint32_t maxS) {
 void Genie::motor(Output power, Output dir, int direction, uint32_t maxS) {
   set(power, false);
   if (direction) hal.pauseMs(20);
-  set(dir, direction == 2);
+  // On this machine K1 is wired the other way: its relay on raises the arm.
+  set(dir, direction == (dir == OUT_SCOOP_DIR ? 1 : 2));
   if (direction) { hal.pauseMs(20); set(power, true, maxS); }
 }
 

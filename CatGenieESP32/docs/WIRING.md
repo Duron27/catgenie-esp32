@@ -21,7 +21,7 @@
 | K7 | 18 | Dosage (soap) pump |
 | K8 | 5 | Drain pump |
 
-Bowl and scoop motors: the power relay's NO contact feeds the direction relay's COM. The direction relay's NC and NO contacts go to the two motor windings, with the motor capacitor between those windings. Resting position (NC) must be bowl counter-clockwise and scoop up; if a motor turns the wrong way, swap NC and NO.
+Bowl and scoop motors: the power relay's NO contact feeds the direction relay's COM. The direction relay's NC and NO contacts go to the two motor windings, with the motor capacitor between those windings. Resting position (NC) is bowl counter-clockwise and scoop **down**: on this machine K1 on raises the arm, and the firmware is set for that. If a motor turns the wrong way, swap NC and NO.
 
 The schematic's capacitor and resistor values are for 230 V. The original author lists these parts as different for 110 V: F1, R1, R60, R61, C101, C102, C103, R100. Reuse or match the values on your own 110 V board. K8's pin goes high for a moment at power-up, so the drain pump may blip then. Never move the water valve or the dryer to K8.
 

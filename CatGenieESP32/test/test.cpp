@@ -149,8 +149,8 @@ int main() {
 
   // --- stop raises the arm for 20 s then everything is off
   { Rig r; Genie g(r); g.begin(r.t); g.clearError(); g.start(1); r.run(g, 5);
-    CHECK(r.p.out[OUT_SCOOP_DIR]); g.setChildLock(true); g.button();
-    CHECK(!g.cleaning() && r.p.out[OUT_SCOOP] && !r.p.out[OUT_SCOOP_DIR] && !r.p.out[OUT_BOWL]);
+    CHECK(r.p.out[OUT_SCOOP] && !r.p.out[OUT_SCOOP_DIR]); g.setChildLock(true); g.button();
+    CHECK(!g.cleaning() && r.p.out[OUT_SCOOP] && r.p.out[OUT_SCOOP_DIR] && !r.p.out[OUT_BOWL]);
     r.run(g, 21); CHECK(!r.anyOn());
     g.button(); CHECK(!g.cleaning()); }
 

@@ -137,7 +137,7 @@ function show(s) {
   for (const b of all('[data-stage]')) b.disabled = s.error > 1 || s.service || s.locked || (s.catRecent && !s.ignoreCat);
   $('autoNote').textContent = !s.catKind ? 'Needs a cat sensor' : 'Cleans after the cat has left' + (left ? ', or in ' + (left > 1 ? Math.round(left) + ' hours' : 'under an hour') + ' at the latest' : '');
 
-  if (o.scoop) scoopDown = o.scoopDir; else if (!s.state && !s.service) scoopDown = false;
+  if (o.scoop) scoopDown = !o.scoopDir; else if (!s.state && !s.service) scoopDown = false;
   flag('arm', scoopDown, 'down'); flag('kitty', s.cat && !s.ignoreCat); flag('stream', o.water); flag('soap', o.dose); flag('drainpipe', o.drain); flag('heat', o.dryer);
   $('litter').setAttribute('class', o.bowl ? (o.bowlDir ? 'cw' : 'ccw') : '');
   const l = levels(), depth = s.water > l.sensFull ? 92 : s.water > l.sensFree ? 60 : 0;
@@ -200,7 +200,7 @@ function stepName(s) {
   if (o.water) d.push('water running');
   if (o.drain) d.push('draining');
   if (o.dose) d.push('adding soap');
-  if (o.scoop) d.push(o.scoopDir ? 'arm going down' : 'arm going up');
+  if (o.scoop) d.push(o.scoopDir ? 'arm going up' : 'arm going down');
   if (o.dryer && !d.length) d.push('drying');
   if (o.bowl && d.length < 2) d.push(o.bowlDir ? 'bowl turning right' : 'bowl turning left');
   const t = d.join(', ') || 'pausing';
