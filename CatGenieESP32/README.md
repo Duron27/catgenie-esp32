@@ -2,27 +2,102 @@
 
 A port of MyCATControl (Arduino MKR1000) with a new web page. It uses the original cleaning programs unchanged.
 
-**Status:** tested against a simulated machine. Runs on a real board; not yet connected to a real CatGenie.
+**Status:** in use on one CatGenie 120 with the relays connected. The sensors are not wired there yet, so treat it as a test version and stay nearby for the first cleanings.
 
 ## Try it without hardware
 
-    make sim SPEED=20      # then open http://localhost:8080
-    make test
+Linux or macOS, with `g++`, `make` and Python 3:
 
-## Install
+    make test              # runs the control code against a simulated machine
+    make sim SPEED=20      # the real web page at http://localhost:8080, 20 times faster
 
-1. Install PlatformIO (`pip install platformio`).
-2. **Unplug mains power.** Connect LILYGO's T-U2T adapter to the board's USB-C port.
-3. Bare board test first: `pio run -e bench -t upload`. Relays click, sensors are simulated, nothing else may be connected.
-4. Real firmware: `pio run -e trelay8 -t upload`, then `pio device monitor`.
-5. Give it your Wi-Fi, in either of two ways. Both are on when no Wi-Fi is set, and come back if your Wi-Fi is unavailable for 3 minutes.
-   - **Bluetooth:** open https://www.improv-wifi.com in Chrome or Edge on a phone or computer with Bluetooth, choose *Connect device to Wi-Fi*, pick `CatGenie` and enter your Wi-Fi. Home Assistant also finds it. The board tries the network first and keeps the old one if it fails. There is no password: anyone in range can do this while it is on.
-   - **Setup network:** the monitor prints the password for the `CatGenie-Setup` Wi-Fi network. Join it, open http://192.168.4.1 and enter your Wi-Fi under Settings. Write the password down.
-6. Open http://catgenie.local. The page has no password: anyone on your Wi-Fi can use it.
+The simulator has switches for a cat in the bowl, no water, a blocked drain, a blown dryer fuse and a power cut.
 
-Later updates: Settings > Firmware, using `.pio/build/trelay8/firmware.bin`.
+## Build and install
 
-Wiring is in [docs/WIRING.md](docs/WIRING.md). Read it before connecting anything.
+### What you need
+
+- A **LILYGO T-Relay-8** (ESP32 with 8 relays).
+- A **LILYGO T-U2T** USB adapter, for the first install only. A plain USB-C cable only powers the board; the computer will not see it.
+- A computer with Linux, macOS or Windows, with **Python 3.8 or newer** and **git**.
+- Power for the board and the wiring to the CatGenie: see [docs/WIRING.md](docs/WIRING.md). **Read it before connecting anything to the machine.**
+- For Wi-Fi setup over Bluetooth: Chrome or Edge on Android, Windows, macOS or Linux, on a device with Bluetooth. iPhone and Firefox cannot do this; use the setup network instead.
+
+### 1. Get the code
+
+    git clone https://github.com/Duron27/catgenie-esp32.git
+    cd catgenie-esp32/CatGenieESP32
+
+### 2. Install PlatformIO
+
+PlatformIO builds and uploads the firmware. Either of these works:
+
+    pipx install platformio                 # if you have pipx
+
+    python3 -m venv ~/.pio-venv             # or in a virtual environment
+    ~/.pio-venv/bin/pip install platformio
+    export PATH="$HOME/.pio-venv/bin:$PATH" # add this line to ~/.bashrc to keep it
+
+Check with `pio --version`. The PlatformIO extension for VS Code works too: open the `CatGenieESP32` folder and use its Build and Upload buttons with the `trelay8` environment.
+
+### 3. Build
+
+    pio run -e trelay8
+
+The first build downloads the ESP32 tools, a few hundred MB, and takes a few minutes. The result is `.pio/build/trelay8/firmware.bin`. The web page and the built-in programs are compiled into it, so there is nothing else to upload.
+
+### 4. Connect the board
+
+1. **Unplug the CatGenie from the mains.** For the first install the board can be out of the machine, powered from USB alone.
+2. Plug the T-U2T into the board's USB-C port, and the T-U2T into the computer.
+3. Find its port with `pio device list`.
+   - **Linux:** it shows as `/dev/ttyACM0` or `/dev/ttyUSB0`. If the upload says *permission denied*, run `sudo usermod -aG dialout $USER` (on Arch: `uucp`) and log out and back in. For one session only: `sudo setfacl -m u:$USER:rw /dev/ttyACM0`.
+   - **Windows:** it shows as a COM port. If none appears, install the WCH CH9102 (CH343) driver.
+   - **macOS:** usually works as is; otherwise install the same WCH driver.
+
+### 5. Test the bare board (recommended)
+
+    pio run -e bench -t upload
+
+This version clicks the real relays but simulates every sensor, so you can watch the relay lights while a program runs. **Never connect it to the CatGenie.**
+
+### 6. Install the real firmware
+
+    pio run -e trelay8 -t upload
+    pio device monitor          # Ctrl+C to leave
+
+With more than one board attached, add `--upload-port /dev/ttyACM0` (or `COM5`). If the upload stops at *Connecting...*, press the board's Reset button once while it waits. The monitor shows what the board is doing, including the setup network's password.
+
+### 7. Give it your Wi-Fi
+
+The board only works on **2.4 GHz** Wi-Fi. A router that uses one name for both bands is fine; the board joins the 2.4 GHz part. There are two ways to set it up. Both are on when no Wi-Fi is set, and come back if your Wi-Fi is unavailable for 3 minutes.
+
+- **Bluetooth:** open https://www.improv-wifi.com in Chrome or Edge, choose *Connect device to Wi-Fi*, pick `CatGenie` and enter your Wi-Fi. Home Assistant also finds it. The board tries the network first and keeps the old one if it fails. There is no password: anyone in range can do this while it is on.
+- **Setup network:** the monitor prints the password for the `CatGenie-Setup` network. Join it, open http://192.168.4.1 and enter your Wi-Fi under Settings. Write the password down: it stays the same, and it is only printed over USB.
+
+### 8. Set it up
+
+Open http://catgenie.local, or the board's IP address from your router if that name does not work (some Android and Windows devices do not support `.local` names). The page has no password: anyone on your Wi-Fi can use it.
+
+Under **Settings**, set the time zone, then the sensors: which cat sensor is fitted, and the water sensor levels, using the live reading with an empty and a full bowl. Until a cat sensor is chosen nothing starts by itself. **Test** runs each part by hand, which is the way to check the wiring and motor directions. MQTT is optional and stays off until a server is entered.
+
+Mount the board in the machine and connect the CatGenie only after the bare board test, following [docs/WIRING.md](docs/WIRING.md).
+
+### Updating
+
+Build a new `firmware.bin` (step 3), then on the page: **Settings > Software > Choose file > Install update**. Updates are refused during a cleaning. The board switches everything off, restarts within about a minute and keeps its settings, Wi-Fi and programs. From a terminal instead:
+
+    curl -H 'X-CatGenie: 1' -F fw=@.pio/build/trelay8/firmware.bin http://catgenie.local/api/update
+
+USB is only needed again if the board no longer starts or cannot reach Wi-Fi.
+
+### Troubleshooting
+
+- **Page does not open:** check **Settings > Board** from another device, the router's list of devices, or the USB monitor for the IP address. The red light flashes while the setup network is on.
+- **Forgot the setup network password:** connect USB and open the monitor; it is printed every time the setup network starts. Or use Bluetooth setup.
+- **Start again from scratch:** `pio run -e trelay8 -t erase`, then install again (step 6). This deletes Wi-Fi, settings and edited programs.
+- **A motor turns the wrong way:** swap NC and NO on its direction relay, as described in [docs/WIRING.md](docs/WIRING.md).
+- **Something seems slow or stuck:** **Settings > Board** lists every process, busiest first, with what the main loop was doing.
 
 ## What differs from the original
 
@@ -49,3 +124,5 @@ Wiring is in [docs/WIRING.md](docs/WIRING.md). Read it before connecting anythin
 - `lib/genie` control logic, shared by firmware, tests and simulator
 - `src` board support, Wi-Fi, web server, MQTT
 - `web` the page, `tasklists` the built-in programs (both compiled into the firmware)
+- `test`, `sim` desktop tests and simulator
+- `docs/WIRING.md` how to connect the board to the machine
