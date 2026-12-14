@@ -675,7 +675,6 @@ function boardPicture(b, s) {
     const used = pinUse(p, b, s)[2];
     g.push(`<rect x="${486 + c * 12}" y="${330 + r * 14}" width="9" height="9" fill="${used ? '#e0b85a' : '#59616b'}"/>`);
   }));
-  g.push('<path d="M486 362V730" stroke="#d24b43" stroke-width="2"/>');
   g.push('<text x="560" y="470" text-anchor="middle" font-size="15" fill="#8b96a3">T-Relay-8</text>');
   // status light, USB and power
   const led = b.ledFlash ? 'blink' : '';
@@ -708,7 +707,7 @@ const peakText = p => pct(p.m) + (p.m ? ', ' + (p.a < 60 ? 'just now' : ago(p.a)
 // Busiest first, so whatever causes a spike rises to the top. The main loop is split into what it was doing.
 function processes(b) {
   const rows = [];
-  const add = (name, raw, cores, p, child) => rows.push(h('tr', {class: (child ? 'sub' : '') + (p.u >= 50 && !p.idle ? ' hot' : '')},
+  const add = (name, raw, cores, p, child) => rows.push(h('tr', {class: (child ? 'sub' : '') + (p.u >= 200 && !p.idle ? ' hot' : '')},
     h('td', {}, name, raw ? h('small', {}, raw) : ''), h('td', {}, cores), h('td', {}, pct(p.u)), h('td', {}, peakText(p))));
   const coreText = c => c === 3 ? 'Both' : c === 2 ? '1' : '0';
   const tasks = [...b.procs].sort((x, y) => x.idle - y.idle || y.u - x.u || y.m - x.m);
@@ -726,7 +725,7 @@ function processes(b) {
   }
   return h('fieldset', {}, h('legend', {}, 'Processes'),
     h('div', {class: 'procs'},
-      h('p', {}, 'Each core is checked 1000 times a second. Busiest first. Percent of one core over the last 2 seconds.'),
+      h('p', {}, 'Each core is checked 1000 times a second. Busiest first. Percent of one core over the last 2 seconds. Red: 20% or more.'),
       h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Process'), h('th', {}, 'Core'), h('th', {}, 'Now'), h('th', {}, 'Highest'))),
         h('tbody', {}, rows))));
 }
