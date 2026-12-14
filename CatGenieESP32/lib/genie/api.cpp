@@ -16,6 +16,8 @@ static std::string command(Genie &g, Params &p) {
   if (c == "stop") return g.stop();
   if (c == "off") { g.allOff(); return ""; }
   if (c == "clear") { g.clearError(); return ""; }
+  if (c == "resume") return g.resume();
+  if (c == "cancelResume") return g.cancelResume();
   if (c == "auto") return g.setAuto(on);
   if (c == "select") return g.setSelected(atoi(p["list"].c_str()));
   if (c == "lock") return g.setLocked(on);

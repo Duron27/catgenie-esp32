@@ -26,6 +26,7 @@ Wiring is in [docs/WIRING.md](docs/WIRING.md). Read it before connecting anythin
 
 ## What differs from the original
 
+- After a power cut mid-cleaning, the page offers to resume. Resume drains the bowl and raises the arm, then redoes the interrupted part (Scoop 1-3, Wash 1-3, named by the `// ---- Start ... ----` lines in the program); drying carries on from the last minute. Filling always stops at the water sensor, so a redone wash cannot overfill. Without a cat sensor it waits for you; with one it resumes by itself after 3 minutes once the cat has gone. It can be turned off under Settings. The simulator has a Power cut button to try it.
 - Every output is switched off at the end of a program, on any error, and at start-up. If the control code hangs, a watchdog restarts the board.
 - Water is cut after 120 s and the dryer after 30 min, whatever the program says. Programs that would exceed this are refused.
 - Cleaning never starts within a minute of the cat being seen. Choose the sensor under Settings > Sensors. It is **off by default**, and then nothing starts by itself: no automatic cleaning, no resuming after a power cut and no start over MQTT. Starting by hand still works, so check the bowl first.

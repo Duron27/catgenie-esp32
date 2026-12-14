@@ -1,4 +1,5 @@
 #include "tasklist.h"
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 
@@ -60,7 +61,7 @@ uint32_t Tasklist::seconds() const {
 }
 
 // Reject programs that would hold the water valve or heater on for too long.
-static std::string checkLimits(const std::vector<Task> &tasks) {
+std::string checkLimits(const std::vector<Task> &tasks) {
   bool water = false, dryer = false;
   uint32_t waterT = 0, dryerT = 0;
   for (auto &k : tasks) {
@@ -98,6 +99,17 @@ Tasklist parseTasklist(const std::string &text) {
     pos = nl + 1;
     lineNo++;
     auto w = words(line);
+    // "// ---- Start scop 2 ----" names the part that follows.
+    if (out.id && w.size() >= 5 && w[0] == "//" && w[1] == "----" && w[2] == "Start" && w.back() == "----") {
+      std::string name;
+      for (size_t i = 3; i + 1 < w.size(); i++) name += (name.empty() ? "" : " ") + w[i];
+      if (name.compare(0, 4, "scop") == 0 && name.compare(0, 5, "scoop") != 0) name = "scoop" + name.substr(4);
+      if (name == "Dry") name = "drying";
+      name[0] = toupper((unsigned char)name[0]);
+      if (!out.sections.empty() && out.sections.back().at == out.tasks.size()) out.sections.back().name = name;
+      else out.sections.push_back({out.tasks.size(), name});
+      continue;
+    }
     if (w.empty() || w[0].compare(0, 2, "//") == 0) continue;
     if (!header) {
       if (w[0] != "<CATGenie>") return fail("file must begin with <CATGenie>");
@@ -121,9 +133,27 @@ Tasklist parseTasklist(const std::string &text) {
   }
   if (!ended) return fail("missing 'tasklist end'");
   if (out.tasks.empty()) return fail("no commands");
+  // Without markers, or before the first one, the stages serve as sections.
+  if (out.sections.empty()) {
+    size_t wash = out.tasks.size(), dry = dryStart(out);
+    for (size_t i = 0; i < out.tasks.size(); i++) if (out.tasks[i].op == Op::WaterOn) { wash = i; break; }
+    if (wash > dry) wash = dry;
+    if (wash > 0) out.sections.push_back({0, "Scooping"});
+    if (wash < dry) out.sections.push_back({wash, "Washing"});
+    if (dry < out.tasks.size()) out.sections.push_back({dry, "Drying"});
+  } else if (out.sections[0].at > 0) out.sections.insert(out.sections.begin(), {0, "Start"});
+  while (!out.sections.empty() && out.sections.back().at >= out.tasks.size()) out.sections.pop_back();
   auto why = checkLimits(out.tasks);
   if (!why.empty()) { out.error = "Unsafe program: " + why; out.tasks.clear(); }
   return out;
+}
+
+size_t dryStart(const Tasklist &p) {
+  const size_t n = p.tasks.size();
+  size_t lastWater = 0;
+  for (size_t i = 0; i < n; i++) if (p.tasks[i].op == Op::WaterOn) lastWater = i;
+  for (size_t i = lastWater; i < n; i++) if (p.tasks[i].op == Op::DryerOn) return i;
+  return n;
 }
 
 Tasklist cutStage(const Tasklist &full, int stage) {
@@ -131,10 +161,9 @@ Tasklist cutStage(const Tasklist &full, int stage) {
   out.id = full.id;
   auto &all = full.tasks;
   const size_t n = all.size();
-  size_t wash = n, lastWater = 0, dry = n;
+  size_t wash = n, dry = dryStart(full);
   for (size_t i = 0; i < n; i++)
-    if (all[i].op == Op::WaterOn) { if (wash == n) wash = i; lastWater = i; }
-  for (size_t i = lastWater; i < n && dry == n; i++) if (all[i].op == Op::DryerOn) dry = i;
+    if (all[i].op == Op::WaterOn) { wash = i; break; }
   if (wash == n) wash = dry;
   size_t from = stage == 1 ? 0 : stage == 2 ? wash : dry, to = stage == 1 ? wash : stage == 2 ? dry : n;
   if (stage < 1 || stage > 3 || from >= to) { out.error = "this program has no such stage"; return out; }

@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <new>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -28,6 +29,8 @@ struct SimHal : Hal {
   std::string load(const std::string &n) override { return disk[n]; }
   bool save(const std::string &n, const std::string &d) override { disk[n] = d; return true; }
 };
+
+static uint32_t simNow = 0;                  // simulated milliseconds
 
 static void sendAll(int c, const std::string &s) {
   for (size_t n = 0; n < s.size();) { ssize_t k = write(c, s.data() + n, s.size() - n); if (k <= 0) return; n += k; }
@@ -79,6 +82,12 @@ static void serve(int c, Genie &g, SimHal &h) {
     if (p["what"] == "noWater") h.p.noWater = on;
     if (p["what"] == "drainBlocked") h.p.drainBlocked = on;
     if (p["what"] == "fuseBlown") h.p.fuseBlown = on;
+    if (p["what"] == "powerCut") {               // everything stops; the controller starts afresh, keeping its files
+      for (auto &o : h.p.out) o = false;
+      g.~Genie();
+      new (&g) Genie(h);
+      g.begin(simNow);
+    }
     r = apiResult("");
   } else if (!apiHandle(g, post, path, body, r)) {
     r.code = 404; r.type = "text/plain"; r.body = "Not found";
@@ -106,6 +115,6 @@ int main(int argc, char **argv) {
     pollfd p{s, POLLIN, 0};
     if (poll(&p, 1, 10) > 0) { int c = accept(s, nullptr, nullptr); if (c >= 0) { serve(c, g, h); close(c); } }
     auto n = clk::now(); simMs += std::chrono::duration<double, std::milli>(n - last).count() * speed; last = n;
-    while (done + 10 <= simMs) { done += 10; h.p.step(0.01); g.tick(done); }
+    while (done + 10 <= simMs) { done += 10; simNow = done; h.p.step(0.01); g.tick(done); }
   }
 }

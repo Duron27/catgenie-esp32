@@ -40,6 +40,7 @@ struct Config {
   int catMm = 300;          // VL53L0X: anything closer than this is a cat
   bool catLow = false;      // cat sensor module pulls its output low for a cat
   bool probe = false;       // water sensor is a metal probe, not the original optical one
+  bool resume = true;       // continue a cleaning that a power cut interrupted; powerTask is then unused
   int sensService = 350, sensFree = 580, sensFull = 850;
   std::string set(const Params &p);             // returns an error or ""; unchanged on error
   std::string text() const;                     // storable with parseForm
@@ -63,6 +64,10 @@ public:
   // One stage of program 1: 1 scoop, 2 wash, 3 dry. minutes shortens drying, 0 = all of it.
   std::string startStage(int stage, int minutes);
   std::string stop();                           // stop and raise the scoop arm
+  // After a power cut mid-cleaning: drain, raise the arm, then redo the interrupted section.
+  // Drying continues from where it was. Cancel only drains and raises the arm.
+  std::string resume();
+  std::string cancelResume();
   void allOff();                                // stop everything at once
   std::string setAuto(bool on);
   std::string setSelected(int tasklist);
@@ -100,6 +105,14 @@ private:
 
   Tasklist prog;
   size_t ptr = 0;
+  // Resuming after a power cut. The "resume" file holds where the running program was.
+  std::vector<int> origin;                      // each step's place in the saved program, -1 for added steps
+  std::vector<Section> secs;                    // sections of the saved program
+  size_t dryAt = 0;                             // its first drying step
+  int savedAt = -2;                             // last place written to the file
+  uint32_t savedT = 0;
+  bool resumeSaved = false;                     // the file exists
+  struct Interrupted { int slot = 0, at = 0, stage = 0; std::string name; } intr;   // slot 0 = nothing to resume
   int state = 0;                                // 0 idle, 1 scooping, 2 washing, 3 drying
   int savedState = 0, running = 0;
   int stage = 0;                                // running only this stage, 0 = whole program
@@ -131,6 +144,10 @@ private:
   void exec(const Task &t);
   void finish(int e);
   void rememberState();
+  void checkpoint();
+  void saveResume(int slot, int at, int stage);
+  void dropResume();
+  std::string resumeRun(bool cleanupOnly);
   std::string launch(int tasklist);
   void run(const Tasklist &p, int tasklist, int firstState);
   void stageDone();

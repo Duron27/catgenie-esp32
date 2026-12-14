@@ -20,9 +20,13 @@ enum class Op : uint8_t {
 
 struct Task { Op op; uint16_t arg; };
 
+// A named part of a program, from a "// ---- Start wash 2 ----" comment.
+struct Section { size_t at; std::string name; };
+
 struct Tasklist {
   int id = 0;                       // number on the "tasklist start" line
   std::vector<Task> tasks;
+  std::vector<Section> sections;    // in order; the first starts at 0
   std::string error;                // empty when valid
   uint32_t seconds() const;         // worst-case run time
 };
@@ -34,6 +38,8 @@ constexpr int MAX_TASKS = 390;
 constexpr int TASKLISTS = 5;
 
 Tasklist parseTasklist(const std::string &text);
+std::string checkLimits(const std::vector<Task> &tasks);   // "" or why the program is unsafe
+size_t dryStart(const Tasklist &p);                        // first drying step, or the end
 
 // One stage of a program, safe to run alone: 1 scoop, 2 wash, 3 dry.
 Tasklist cutStage(const Tasklist &full, int stage);

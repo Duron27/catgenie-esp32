@@ -14,7 +14,8 @@ struct Rig : Hal {
   std::map<std::string, std::string> disk{{"config", "catKind=1"}};
   uint32_t t = 1000;
   uint32_t waterMs = 0, dryerMs = 0;
-  int hotSwitch = 0, bothOn = 0, saves = 0;
+  double maxLevel = 0;
+  int hotSwitch = 0, bothOn = 0, saves = 0, resumeSaves = 0;
   void setOutput(Output o, bool on) override {
     if (o == OUT_BOWL_DIR && on != p.out[o] && p.out[OUT_BOWL]) hotSwitch++;
     if (o == OUT_SCOOP_DIR && on != p.out[o] && p.out[OUT_SCOOP]) hotSwitch++;
@@ -32,11 +33,11 @@ struct Rig : Hal {
   void sensorSetup(int k, bool l, bool pr) override { kind = k; catLow = l; probe = pr; }
   int minuteOfDay() override { return minute; }
   std::string load(const std::string &n) override { return disk[n]; }
-  bool save(const std::string &n, const std::string &d) override { saves++; disk[n] = d; return true; }
+  bool save(const std::string &n, const std::string &d) override { (n == "resume" ? resumeSaves : saves)++; disk[n] = d; return true; }
   bool anyOn() { for (bool b : p.out) if (b) return true; return false; }
   void run(Genie &g, double s) {
     for (int i = 0; i < s * 50; i++) {
-      t += 20; p.step(0.02);
+      t += 20; p.step(0.02); if (p.level > maxLevel) maxLevel = p.level;
       if (p.out[OUT_WATER]) waterMs += 20;
       if (p.out[OUT_DRYER]) dryerMs += 20;
       g.tick(t);
@@ -75,7 +76,9 @@ int main() {
     printf("full cycle: %d s, water %u s, dryer %u s\n", secs, r.waterMs / 1000, r.dryerMs / 1000);
     CHECK(g.error() == 0 && !r.anyOn() && secs > 1500 && secs < 3600);
     CHECK(r.hotSwitch == 0 && r.bothOn == 0 && r.p.level < 0.1 && r.disk["state"] == "0" && r.saves < 10);
-    CHECK(r.waterMs > 90000 && r.dryerMs > 600000); }
+    CHECK(r.waterMs > 90000 && r.dryerMs > 600000);
+    printf("resume file writes per cycle: %d\n", r.resumeSaves);
+    CHECK(r.resumeSaves < 40 && r.disk["resume"].empty()); }
 
   // --- faults
   { Rig r; Genie g(r); g.begin(r.t); g.clearError(); r.p.noWater = true; g.start(2); r.run(g, 5);
@@ -246,6 +249,81 @@ int main() {
     Reply a; CHECK(apiHandle(g, true, "/api/tasklist/4", "text=rubbish", a) && a.code == 400);
     CHECK(apiHandle(g, true, "/api/cmd", "do=nope", a) && a.code == 400);
     CHECK(!apiHandle(g, false, "/api/other", "", a)); }
+
+  // --- resuming after a power cut
+  { auto full = parseTasklist(builtinTasklist(1));
+    std::vector<std::string> names; for (auto &s : full.sections) names.push_back(s.name);
+    CHECK(names == (std::vector<std::string>{"Scoop 1", "Scoop 2", "Scoop 3", "Wash 1", "Wash 2", "Wash 3", "Drying"}));
+    CHECK(full.sections[0].at == 0 && full.sections[6].at == dryStart(full));
+    auto plain = parseTasklist(list("bowl cw\nwait 1\nwater on\nwater waitin 5\nwater stop\ndryer on\nwait 1\ndryer stop"));
+    CHECK(plain.sections.size() == 3 && plain.sections[1].name == "Washing" && plain.sections[1].at == 2 && plain.sections[2].at == 5);
+    size_t wash2 = full.sections[4].at;
+    auto has = [](Genie &g, const std::string &s) { return g.statusJson().find(s) != std::string::npos; };
+    auto atOf = [](Rig &r) { auto p = parseForm(r.disk["resume"]); return p.count("at") ? atoi(p["at"].c_str()) : -1; };
+    // Runs a full cleaning and cuts the power once the saved place reaches "at", plus some seconds.
+    auto cut = [&](Rig &r, std::string cfg, size_t at, int extra) {
+      r.disk["config"] = cfg;
+      Genie g(r); g.begin(r.t); g.clearError(); g.start(1);
+      int s = 0; while (g.cleaning() && atOf(r) < (int)at && s < 4000) { r.run(g, 1); s++; }
+      r.run(g, extra);
+      for (auto &o : r.p.out) o = false;                // the power goes
+    };
+
+    // With a cat sensor: offered, then resumes by itself after 3 minutes, and finishes without overfilling.
+    { Rig r; cut(r, "catKind=1", wash2, 20);
+      CHECK(atOf(r) == (int)wash2 && r.p.level > 0.3);    // stopped with water in the bowl
+      Genie g(r); g.begin(r.t);
+      CHECK(has(g, "\"interrupted\":\"Wash 2\"") && g.info() == "Interrupted during Wash 2" && has(g, "\"resumeIn\":180"));
+      r.run(g, 170); CHECK(!g.cleaning());
+      r.run(g, 15); CHECK(g.cleaning() && g.error() == 0 && r.p.out[OUT_SCOOP] && r.p.out[OUT_SCOOP_DIR]);   // arm going up first
+      r.maxLevel = 0; r.waterMs = 0;
+      int s = 0; while (g.cleaning() && s < 4000) { r.run(g, 1); s++; }
+      printf("resumed from Wash 2: %d s, water %u s\n", s, r.waterMs / 1000);
+      CHECK(g.error() == 0 && !r.anyOn() && r.p.level < 0.1 && r.maxLevel <= 1.1 && r.waterMs < 120000);
+      CHECK(r.disk["resume"].empty() && has(g, "\"interrupted\":\"\"") && s > 1500 && s < 2500); }
+
+    // Without a cat sensor it waits for a person, after the restart notice has gone.
+    { Rig r; cut(r, "catKind=0", wash2, 5);
+      Genie g(r); g.begin(r.t); r.run(g, 400);
+      CHECK(!g.cleaning() && g.error() == 0 && has(g, "\"interrupted\":\"Wash 2\"") && has(g, "\"resumeIn\":-1"));
+      CHECK(g.resume().empty() && g.cleaning() && has(g, "\"interrupted\":\"\""));
+      r.run(g, 30); CHECK(!r.disk["resume"].empty());     // the file stays until a new place is reached
+      g.stop(); CHECK(r.disk["resume"].empty() && !g.cleaning()); }
+
+    // Cancel drains and raises the arm, then nothing is left to resume.
+    { Rig r; cut(r, "catKind=0", wash2, 20);
+      Genie g(r); g.begin(r.t);
+      CHECK(g.cancelResume().empty() && g.cleaning());
+      int s = 0; while (g.cleaning() && s < 300) { r.run(g, 1); s++; }
+      CHECK(s > 80 && s < 100 && g.error() == 0 && r.p.level < 0.1 && r.disk["resume"].empty() && !r.anyOn());
+      CHECK(!g.resume().empty()); }
+
+    // Turned off: the old behaviour, nothing offered.
+    { Rig r; cut(r, "catKind=0&resume=0", wash2, 5);
+      Genie g(r); g.begin(r.t); CHECK(has(g, "\"interrupted\":\"Wash 2\"")); r.run(g, 200);
+      CHECK(!g.cleaning()); }
+
+    // Drying goes on from the last minute written down, with the dryer back on after draining.
+    { Rig r; cut(r, "catKind=0", dryStart(full) + 1, 300);
+      int at = atOf(r); CHECK(at > (int)dryStart(full));
+      Genie g(r); g.begin(r.t); CHECK(has(g, "\"interrupted\":\"Drying\""));
+      g.resume(); r.run(g, 95); CHECK(r.p.out[OUT_DRYER] && !r.p.out[OUT_WATER]);
+      r.dryerMs = 0; int s = 0; while (g.cleaning() && s < 3000) { r.run(g, 1); s++; }
+      printf("resumed drying: %d s, dryer %u s\n", s, r.dryerMs / 1000);
+      CHECK(g.error() == 0 && s < 1100 && r.disk["resume"].empty()); }
+
+    // A single stage is redone whole.
+    { Rig r; r.disk["config"] = "catKind=0"; Genie g(r); g.begin(r.t); g.clearError();
+      CHECK(g.startStage(2, 0).empty()); r.run(g, 200); for (auto &o : r.p.out) o = false;
+      Genie g2(r); g2.begin(r.t); CHECK(has(g2, "\"interrupted\":\"Washing\""));
+      CHECK(g2.resume().empty()); int s = 0; while (g2.cleaning() && s < 3000) { r.run(g2, 1); s++; }
+      CHECK(g2.error() == 0 && r.p.level < 0.1 && r.disk["resume"].empty()); }
+
+    // An error ends it: nothing to resume after that.
+    { Rig r; r.disk["config"] = "catKind=0"; Genie g(r); g.begin(r.t); g.clearError(); g.start(1);
+      r.run(g, 400); r.p.noWater = true; int s = 0; while (g.cleaning() && s < 600) { r.run(g, 1); s++; }
+      CHECK(g.error() == ERR_FILL && r.disk["resume"].empty()); }
+  }
 
   // --- Bluetooth Wi-Fi setup packets
   { auto pkt = [](std::vector<uint8_t> v) { uint8_t c = 0; for (auto b : v) c += b; v.push_back(c); return v; };

@@ -73,6 +73,7 @@
 
     <p id="ignoring" role="status" hidden><span></span><button id="ignoreEnd">Use the sensor again</button></p>
     <p id="notice" role="status" hidden><span></span><button id="noticeClear">Dismiss</button></p>
+    <p id="intr" role="status" hidden><span></span><button id="intrGo" class="primary">Resume</button><button id="intrCancel">Cancel</button></p>
     <p id="noCat" hidden>The cat sensor is off, so the machine cannot tell if the cat is inside. Check the bowl before you start. <a href="#settings">Settings</a></p>
 
     <div id="single" class="card">
@@ -109,6 +110,7 @@
         <label class="tog"><span>Water supply off</span><input type="checkbox" role="switch" data-sim="noWater"></label>
         <label class="tog"><span>Drain blocked</span><input type="checkbox" role="switch" data-sim="drainBlocked"></label>
         <label class="tog"><span>Dryer fuse blown</span><input type="checkbox" role="switch" data-sim="fuseBlown"></label>
+        <button type="button" id="simCut">Power cut</button>
       </div>
     </div>
   </section>
@@ -170,7 +172,8 @@
         <label>Cat must stay for <span class="unit"><input type="number" name="catSeconds" min="0" max="60" required>seconds</span></label>
         <label>Wait after the cat leaves <span class="unit"><input type="number" name="delayMin" min="1" max="240" required>minutes</span></label>
         <label>Clean anyway after <span class="unit"><input type="number" name="forceHours" min="0" max="168" required>hours</span><small>0 turns this off</small></label>
-        <label>If power is lost mid-wash <select name="powerTask"></select><small>Runs once power is back</small></label>
+        <label class="tog full"><span>Resume after a power cut<small>Drains the bowl and raises the arm, then redoes the part that was interrupted, such as Wash 2. Drying carries on where it was. Asks you first, unless a cat sensor is fitted: then it resumes by itself 3 minutes after power returns, once the cat has gone.</small></span><input type="checkbox" role="switch" name="resume"></label>
+        <label id="powerRow">If power is lost mid-wash <select name="powerTask"></select><small>Runs once power is back</small></label>
       </div></fieldset>
       <fieldset><legend>Quiet hours</legend><div class="fields one">
         <p>No automatic cleaning during these times. <span id="quietClock"></span></p>

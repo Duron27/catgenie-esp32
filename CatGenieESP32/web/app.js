@@ -87,6 +87,7 @@ function describe(s) {                               // [mood, headline, detail]
     const end = s.clock < 0 ? '' : ', done around ' + localTime((s.clock + Math.ceil(s.remaining / 60)) % 1440);
     return [['', 'scoop', 'wash', 'dry'][s.state], ['', 'Scooping', 'Washing', 'Drying'][s.state], mins(s.remaining) + ' left' + end + '.'];
   }
+  if (s.error === 99 && s.interrupted && !s.state) return ['idle', 'Power was restored', 'A cleaning was interrupted. Resume or cancel it below. Continue only dismisses this.'];
   if (s.error > 1) { const e = ERRORS[s.error] || ['Error ' + s.error, '']; return [s.error === 99 ? 'idle' : 'bad', ...e]; }
   if (s.service) return ['soon', 'Test mode', 'Normal cleaning is paused. Leave test mode on the Test page.'];
   if (s.pending) return ['soon', 'Waiting to clean', s.locked ? 'Cleaning is on hold.' : s.quiet ? 'Starts after quiet hours.' : 'Starts once the cat has gone.'];
@@ -126,6 +127,13 @@ function show(s) {
   if (s.state) showRun(s);
   $('ignore').checked = !!s.ignoreCat; $('ignoring').hidden = !s.ignoreCat;
   $('ignoring').firstChild.textContent = 'The cat sensor is ignored for ' + mins(s.ignoreCat) + '. Check that the cat is not in the machine before you start anything.';
+  $('intr').hidden = !s.interrupted || !!s.state;
+  if (s.interrupted) {
+    const n = s.interrupted, part = /^(Scooping|Washing)$/.test(n) ? 'the ' + n.toLowerCase() : n;
+    $('intr').firstChild.textContent = 'Power was lost during ' + n + (s.intrList ? ' of ' + PROGRAMS[s.intrList - 1] : '') + '. Resume drains the bowl and raises the arm, then ' +
+      (n === 'Drying' ? 'carries on drying.' : 'redoes ' + part + ' and carries on.') + ' Cancel only drains and raises the arm. ' +
+      (s.resumeIn >= 0 ? 'Resumes by itself in ' + mins(s.resumeIn) + ' unless the cat is seen.' : 'Check that the cat is not inside first.');
+  }
   $('notice').hidden = s.error !== 1;
   $('notice').firstChild.textContent = ERRORS[1][1];
 
@@ -468,6 +476,8 @@ function showCatKind() {
   $('catMmRow').hidden = k !== '2'; $('catLowRow').hidden = k !== '1';
 }
 $('cfg').catKind.addEventListener('change', showCatKind);
+const showResume = () => { $('powerRow').hidden = $('cfg').resume.checked; };
+$('cfg').resume.addEventListener('change', showResume);
 async function loadSettings() {
   try {
     const c = cfg = await api('config'), s = await api('system');
@@ -479,7 +489,7 @@ async function loadSettings() {
         else el.value = c[el.name];
       }
       for (const q of all('.quiet')) q.querySelector('[role=switch]').checked = c[q.dataset.q + 'From'] !== c[q.dataset.q + 'To'];
-      showQuiet(); showCatKind();
+      showQuiet(); showCatKind(); showResume();
     }
     for (const f of all('.sys')) if (!f.classList.contains('dirty'))
       for (const el of f.elements) if (el.name) { if (el.type === 'checkbox') el.checked = false; else el.value = el.type === 'password' ? '' : s[el.name] ?? ''; }
@@ -704,6 +714,8 @@ $('ignore').onchange = e => {
 };
 $('ignoreEnd').onclick = () => cmd('ignorecat', {on: 0});
 $('noticeClear').onclick = () => cmd('clear');
+$('intrGo').onclick = () => cmd('resume', {}, 'Resuming: draining and raising the arm first');
+$('intrCancel').onclick = () => cmd('cancelResume', {}, 'Draining and raising the arm');
 $('off').onclick = () => cmd('off', {}, 'Everything is off, including automatic cleaning');
 $('selected').onchange = e => { const v = e.target.value; e.target.blur(); cmd('select', {list: v}); };
 for (const [id, c] of [['auto', 'auto'], ['lock', 'lock'], ['childlock', 'childlock'], ['serviceOn', 'service']])
@@ -718,6 +730,7 @@ $('saveTask').onclick = async () => { if (await send('tasklist/' + slot, {text: 
 $('resetTask').onclick = async () => {
   if (confirm('Replace this program with the built-in one?') && await send('tasklist/' + slot, {}, 'Built-in program restored')) loadTask();
 };
+$('simCut').onclick = () => api('sim', {what: 'powerCut'}).then(refresh);
 for (const el of all('[data-sim]')) el.onchange = () => api('sim', {what: el.dataset.sim, on: el.checked ? 1 : 0});
 addEventListener('hashchange', route);
 addEventListener('visibilitychange', () => document.hidden || refresh());
