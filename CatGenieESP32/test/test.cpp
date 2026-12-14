@@ -345,6 +345,28 @@ int main() {
     auto r = improv::result(1, {"http://x"});
     CHECK(r == std::string("\x01\x09\x08http://x", 11) + (char)(1 + 9 + 8 + 'h' + 't' + 't' + 'p' + ':' + '/' + '/' + 'x')); }
 
+  // --- the log: errors as they come and go, cleanings, kept through a restart, never over its limits
+  { Rig r; Genie g(r); g.begin(r.t);
+    r.run(g, 1.1);
+    CHECK(g.log.items.size() == 1 && g.log.items[0].kind == 'e' && g.log.items[0].code == ERR_POWER_UP);
+    g.clearError(); r.run(g, 1);
+    CHECK(g.log.items.back().kind == 'c' && g.log.items.back().code == ERR_POWER_UP);
+    CHECK(g.start(1).empty()); r.run(g, 1);
+    CHECK(g.log.items.back().code == LOG_CLEAN_START && g.log.items.back().detail == "1");
+    g.stop(); int secs = 0; while (g.cleaning() && secs < 600) { r.run(g, 1); secs++; }
+    r.run(g, 1);
+    bool ended = false; for (auto &e : g.log.items) ended |= e.code == LOG_CLEAN_END;
+    CHECK(ended);
+    g.setError(ERR_DRAIN); r.run(g, 1); g.clearError(); r.run(g, 1);
+    auto n = g.log.items.size();
+    CHECK(g.log.items[n - 2].kind == 'e' && g.log.items[n - 2].code == ERR_DRAIN && g.log.items[n - 1].kind == 'c');
+    Genie g2(r); g2.begin(r.t);
+    CHECK(g2.log.items.size() == n && !g2.log.items[0].thisBoot);
+    for (int i = 0; i < 300; i++) { g2.note('e', ERR_FILL); g2.note('i', LOG_CLEAN_START, "1"); }
+    CHECK((int)g2.log.items.size() == EventLog::MAX_ERRORS + EventLog::MAX_EVENTS && r.disk["log"].size() < 8500);
+    Reply rep; CHECK(apiHandle(g2, false, "/api/log", "", rep) && rep.body.find("\"e\":[{") != std::string::npos);
+    CHECK(apiHandle(g2, true, "/api/log", "do=clear", rep) && g2.log.items.empty() && r.disk["log"].empty()); }
+
   printf("%d checks, %d failed\n", checks, fails);
   return fails != 0;
 }

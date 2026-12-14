@@ -159,6 +159,11 @@ details.vblock{border:1px solid var(--line);border-radius:12px;margin:8px 0;padd
 form{background:var(--card);border-radius:var(--r);padding:8px 22px 20px;margin-bottom:16px}
 #board>p{color:var(--dim);padding:20px 0 4px}#board dl>div:first-child{padding-top:0}
 .procs{min-width:0;overflow-x:auto}.procs>p{color:var(--dim);margin-bottom:8px}.procs table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}.procs th{text-align:right;color:var(--dim);font-weight:500;font-size:.85rem;padding:6px 0 6px 14px;border-bottom:1px solid var(--line)}.procs th:first-child,.procs td:first-child{text-align:left;padding-left:0}.procs td{text-align:right;padding:7px 0 7px 14px;border-bottom:1px solid var(--line);vertical-align:top;white-space:nowrap}.procs td:first-child{white-space:normal}.procs tr.sub td:first-child{padding-left:18px;color:var(--dim)}.procs tr.hot td{color:var(--bad);font-weight:600}
+.logbox{min-width:0;overflow-x:auto}.logbox>p{color:var(--dim);margin-bottom:4px}
+table.log{width:100%;border-collapse:collapse;margin-top:8px}table.log th{text-align:left;color:var(--dim);font-weight:500;font-size:.85rem;padding:6px 14px 6px 0;border-bottom:1px solid var(--line)}
+table.log td{padding:8px 14px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}table.log td:first-child{white-space:nowrap;color:var(--dim)}
+table.log td:last-child,table.log th:last-child{text-align:right;padding-right:0}
+table.log tr.err td:nth-child(2){color:var(--bad);font-weight:600}table.log tr.ok td:nth-child(2){color:var(--ok)}table.log small{font-weight:400}
 fieldset.wide{grid-template-columns:minmax(0,1fr)}fieldset.wide legend{margin-bottom:12px}
 .boardpic svg{display:block;width:100%;height:auto;color:var(--ink)}.blink{animation:blink 1s steps(1) infinite}@keyframes blink{50%{opacity:.15}}
 .pins{display:grid;grid-template-columns:repeat(11,minmax(76px,1fr));gap:4px;overflow-x:auto;margin-top:10px;padding-bottom:4px}

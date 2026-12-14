@@ -144,6 +144,10 @@ public:
   int catDistance() override { return tofSeen && millis() - tofAt < 500 ? tofMm : -1; }
 #endif
 
+  int64_t epoch() override {
+    time_t t = time(nullptr);
+    return t < 1700000000 ? 0 : t;                   // not set by NTP yet
+  }
   int minuteOfDay() override {
     time_t t = time(nullptr);
     if (t < 1700000000) return -1;                   // clock not set by NTP yet
@@ -463,6 +467,7 @@ static void boardGet() {
   // Inputs for the board picture. Relay states come from /api/status.
   num("valveFb", hal.waterValveOn()); num("fuseOk", hal.dryerOk()); num("button", !digitalRead(PIN_BUTTON));
   num("ledFlash", genie.error() != 0 || apOn);
+  { Lock l; num("logChanges", genie.log.changes); }
   j += procsJson() + ",";
   num("stackControl", uxTaskGetStackHighWaterMark(controlHandle));
   num("stackCat", uxTaskGetStackHighWaterMark(catHandle));
@@ -544,7 +549,7 @@ static void uploadChunk() {
   }
 }
 static void uploadDone() {
-  if (updateOk) restartAt = millis() + 1000;
+  if (updateOk) { restartAt = millis() + 1000; Lock l; genie.note('i', LOG_UPDATE, "replaced " FW_VERSION); }
   reply(apiResult(updateOk ? "" : "Update failed. Check the file, and that no cleaning is running."));
 }
 
@@ -583,6 +588,11 @@ static void wifiLoop() {
   static uint32_t lastOk = 0;
   bool up = WiFi.status() == WL_CONNECTED;
   if (up) lastOk = millis();
+  // Short drops happen; one that lasts 30 s is written down, and so is its end.
+  static bool everUp = false, logged = false;
+  if (up) everUp = true;
+  if (everUp && !up && !logged && millis() - lastOk > 30000) { logged = true; Lock l; genie.note('e', LOG_WIFI); }
+  if (up && logged) { logged = false; Lock l; genie.note('c', LOG_WIFI); }
   // Reading the settings store takes a while, and this runs about 500 times a second: only read it when it matters.
   bool configured = !up && !apOn && setting("ssid").length();
   if (!apOn && !up && (!configured || millis() - lastOk > 180000)) {
@@ -747,6 +757,13 @@ void setup() {
   prefs.begin("system");
   genieMutex = xSemaphoreCreateMutex();
   genie.begin(millis());
+  genie.log.onAdd = [](const LogEntry &e) { Serial.printf("log %c %d %s\n", e.kind, e.code, e.detail.c_str()); };
+  {
+    // A crash, watchdog or power dip is an error; switching on, the reset button or an update is not.
+    esp_reset_reason_t r = esp_reset_reason();
+    bool bad = r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT || r == ESP_RST_BROWNOUT;
+    genie.note(bad ? 'e' : 'i', LOG_RESTART, std::to_string((int)r));
+  }
   esp_task_wdt_init(8, true);
   xTaskCreatePinnedToCore(controlTask, "control", 12288, nullptr, 5, &controlHandle, 1);
   xTaskCreatePinnedToCore(catSensorTask, "cat", 4096, nullptr, 1, &catHandle, 1);

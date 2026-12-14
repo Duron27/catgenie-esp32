@@ -1,6 +1,6 @@
 # Desktop builds. The firmware itself is built with PlatformIO (see README.md in the folder above).
 CXXFLAGS = -std=c++17 -O1 -g -Wall -Wextra -Ilib/genie -Isrc
-CORE = lib/genie/tasklist.cpp lib/genie/genie.cpp lib/genie/api.cpp lib/genie/improv.cpp src/assets.cpp
+CORE = lib/genie/tasklist.cpp lib/genie/genie.cpp lib/genie/api.cpp lib/genie/improv.cpp lib/genie/eventlog.cpp src/assets.cpp
 DEPS = $(CORE) $(wildcard lib/genie/*.h src/assets.h)
 
 test: build/test

@@ -2,6 +2,7 @@
 // Hardware independent; everything physical goes through Hal.
 #pragma once
 #include "tasklist.h"
+#include "eventlog.h"
 #include <map>
 
 struct Hal {
@@ -16,6 +17,7 @@ struct Hal {
   // Sensor kinds from the settings, applied at start-up and on every change.
   virtual void sensorSetup(int catKind, bool catLow, bool probe) { (void)catKind; (void)catLow; (void)probe; }
   virtual int minuteOfDay() = 0;                // local time, -1 if unknown
+  virtual int64_t epoch() { return 0; }         // seconds since 1970, 0 while the clock is not set
   virtual std::string load(const std::string &name) = 0;
   virtual bool save(const std::string &name, const std::string &data) = 0;
 };
@@ -51,6 +53,15 @@ enum Error {
   ERR_NONE = 0, ERR_SENSOR_DIRTY = 1, ERR_FILL = 2, ERR_DRAIN = 3, ERR_DRYER_FUSE = 4,
   ERR_NO_TASK = 5, ERR_TASK_INVALID = 6, ERR_LIMIT = 7, ERR_MANUAL = 11, ERR_MQTT = 12,
   ERR_POWER_UP = 99
+};
+
+// Log codes: errors 1 to 99 are the error codes above. Board errors and events:
+enum LogCode {
+  LOG_WIFI = 20,                                // Wi-Fi lost (written by the board code)
+  LOG_CLEAN_START = 101,                        // detail: program number, or "stage N"
+  LOG_CLEAN_END = 102,                          // detail: minutes it ran
+  LOG_RESTART = 201,                            // detail: reset reason number (an error when it was a crash)
+  LOG_UPDATE = 203,                             // detail: version replaced
 };
 
 class Genie {
@@ -96,6 +107,11 @@ public:
   bool childLocked() const { return childLock; }
   bool inService() const { return service; }
   uint32_t changes = 0;                         // bumped when MQTT should publish
+  // The log, kept in the file "log". note() adds to it and saves it.
+  EventLog log;
+  void note(char kind, int code, const std::string &detail = "");
+  std::string logJson();
+  void clearLog();
 
 private:
   Hal &hal;
@@ -134,6 +150,11 @@ private:
   int catDist = -1;                             // last VL53L0X distance
   uint32_t catSince = 0, catLast = 0, catEdge = 0;
   int water = 0;
+  // What the log last saw, so changes are written down once.
+  int logErr = 0;
+  bool logCleaning = false, clockKnown = false;
+  uint32_t cleanFrom = 0, startMs = 0;
+  void watchLog();
 
   void set(Output o, bool on, uint32_t maxS = 0);
   void motor(Output power, Output dir, int direction, uint32_t maxS = 0); // 0 stop, 1 bowl ccw / arm up, 2 bowl cw / arm down

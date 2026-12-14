@@ -35,6 +35,10 @@ bool apiHandle(Genie &g, bool post, const std::string &path, const std::string &
     else r.body = g.cfg.json();
     return true;
   }
+  if (path == "/api/log") {
+    if (post) { g.clearLog(); r = apiResult(""); } else r.body = g.logJson();
+    return true;
+  }
   if (path == "/api/cmd" && post) { auto p = parseForm(body); r = apiResult(command(g, p)); return true; }
   const std::string t = "/api/tasklist/";
   if (path.compare(0, t.size(), t) == 0 && path.size() == t.size() + 1) {

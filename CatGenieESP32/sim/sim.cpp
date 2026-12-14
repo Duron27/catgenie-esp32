@@ -25,6 +25,7 @@ struct SimHal : Hal {
   bool dryerOk() override { return !p.fuseBlown; }
   bool catSeen() override { return cat; }
   int catDistance() override { return cat ? 120 : 8190; }
+  int64_t epoch() override { return time(nullptr); }
   int minuteOfDay() override { time_t t = time(nullptr); auto *l = localtime(&t); return l->tm_hour * 60 + l->tm_min; }
   std::string load(const std::string &n) override { return disk[n]; }
   bool save(const std::string &n, const std::string &d) override { disk[n] = d; return true; }
@@ -64,7 +65,7 @@ static void serve(int c, Genie &g, SimHal &h) {
     "\"version\":\"simulator\",\"built\":\"" __DATE__ " " __TIME__ "\",\"sdk\":\"v4.4.7\",\"core\":\"2.0.17\",\"wifiUp\":1,"
     "\"ssid\":\"Home\",\"bssid\":\"AA:BB:CC:00:11:22\",\"channel\":6,\"rssi\":-58,\"ip\":\"192.168.1.50\",\"mask\":\"255.255.255.0\","
     "\"gateway\":\"192.168.1.1\",\"dns\":\"192.168.1.1\",\"hostname\":\"catgenie\",\"mac\":\"24:0A:C4:00:00:01\",\"btMac\":\"24:0A:C4:00:00:03\","
-    "\"ap\":0,\"apClients\":0,\"ble\":0,\"mqtt\":0,\"timeSync\":-1,\"valveFb\":1,\"fuseOk\":0,\"button\":0,\"ledFlash\":0,"
+    "\"ap\":0,\"apClients\":0,\"ble\":0,\"mqtt\":0,\"timeSync\":-1,\"valveFb\":1,\"fuseOk\":0,\"button\":0,\"ledFlash\":0,\"logChanges\":" + std::to_string(g.log.changes) + ","
     "\"procs\":[{\"n\":\"IDLE\",\"c\":1,\"p\":0,\"u\":930,\"m\":1000,\"a\":40,\"idle\":1,\"main\":0,\"s\":-1},"
     "{\"n\":\"IDLE\",\"c\":2,\"p\":0,\"u\":820,\"m\":1000,\"a\":40,\"idle\":1,\"main\":0,\"s\":-1},"
     "{\"n\":\"loopTask\",\"c\":2,\"p\":1,\"u\":170,\"m\":370,\"a\":300,\"idle\":0,\"main\":1,\"s\":3012},"
@@ -109,6 +110,7 @@ int main(int argc, char **argv) {
   if (bind(s, (sockaddr *)&a, sizeof a) || listen(s, 16)) { perror("port 8080"); return 1; }
   printf("CatGenie simulator at http://localhost:8080 (speed x%g)\n", speed); fflush(stdout);
   SimHal h; Genie g(h); g.begin(0);
+  g.note('i', LOG_RESTART, "1");
   using clk = std::chrono::steady_clock;
   auto last = clk::now(); double simMs = 0; uint32_t done = 0;
   for (;;) {

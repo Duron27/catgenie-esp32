@@ -137,8 +137,36 @@ void Genie::begin(uint32_t nowMs) {
     else if ((size_t)intr.at >= dryStart(p)) intr.name = "Drying";
     else for (auto &s : p.sections) if ((int)s.at <= intr.at) intr.name = s.name;
   }
+  log.load(hal.load("log"));
+  startMs = nowMs;
   err = ERR_POWER_UP;
   changed();
+}
+
+void Genie::note(char kind, int code, const std::string &detail) {
+  log.add(hal.epoch(), (now - startMs) / 1000, kind, code, detail);
+  hal.save("log", log.text());                   // a failed write only loses the log, nothing else
+}
+
+std::string Genie::logJson() { return log.json(hal.epoch(), (now - startMs) / 1000); }
+void Genie::clearLog() { log.clear(); hal.save("log", ""); }
+
+// Once a second: errors and cleanings that start or end are written down, and the clock dates the log.
+void Genie::watchLog() {
+  if (err != logErr) {
+    if (logErr) note('c', logErr);
+    if (err) note('e', err);
+    logErr = err;
+  }
+  if (cleaning() != logCleaning) {
+    logCleaning = cleaning();
+    if (logCleaning) { cleanFrom = now; note('i', LOG_CLEAN_START, stage ? "stage " + std::to_string(stage) : std::to_string(running)); }
+    else note('i', LOG_CLEAN_END, std::to_string((now - cleanFrom + 30000) / 60000));
+  }
+  if (!clockKnown && hal.epoch()) {
+    clockKnown = true;
+    if (log.clockSet(hal.epoch(), (now - startMs) / 1000)) hal.save("log", log.text());
+  }
 }
 
 // Called before each step: the start of a section, and every minute while drying, is written down.
@@ -241,6 +269,7 @@ void Genie::tick100() {
 }
 
 void Genie::tick1s() {
+  watchLog();
   // Dryer fuse, after the dryer has had a moment to start.
   if (out[OUT_DRYER]) {
     if (++dryerS >= 2 && cfg.fuseCheck && !hal.dryerOk()) return setError(ERR_DRYER_FUSE);

@@ -225,6 +225,16 @@
 
     <form id="board"><p>Loading board details…</p></form>
 
+    <form id="log">
+      <fieldset><legend>Log</legend><div class="logbox">
+        <p>Errors, when they cleared, restarts and cleanings. Kept through power cuts: the newest 40 errors and 60 other entries.</p>
+        <label class="tog"><span>Errors only</span><input type="checkbox" role="switch" id="errorsOnly"></label>
+        <table class="log"><thead><tr><th>When</th><th>What</th><th>Code</th></tr></thead>
+          <tbody id="logRows"><tr><td colspan="3">Loading…</td></tr></tbody></table>
+      </div></fieldset>
+      <div class="save"><button type="button" id="clearLog">Clear the log</button></div>
+    </form>
+
     <form id="update">
       <fieldset><legend>Software</legend><div class="fields one">
         <dl id="swInfo"></dl>

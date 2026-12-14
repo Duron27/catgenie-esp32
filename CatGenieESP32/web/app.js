@@ -729,10 +729,53 @@ function processes(b) {
       h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Process'), h('th', {}, 'Core'), h('th', {}, 'Now'), h('th', {}, 'Highest'))),
         h('tbody', {}, rows))));
 }
+// ---------------------------------------------------------------- log
+
+// Errors 1 to 99 use ERRORS above. Board errors and events:
+const LOG = {20: ['Wi-Fi lost', 'It was gone for at least 30 seconds.'], 101: ['Cleaning started'], 102: ['Cleaning ended'],
+  201: ['Restarted'], 203: ['Update installed']};
+const logName = c => (ERRORS[c] || LOG[c] || ['Code ' + c])[0];
+function logWhat(e) {
+  if (e.k === 'c') return 'Cleared: ' + logName(e.c);
+  switch (e.c) {
+    case 101: return 'Cleaning started: ' + (/^stage /.test(e.d) ? (STAGES[+e.d.slice(6) - 1] || e.d) + ' only' : PROGRAMS[+e.d - 1] || 'program ' + e.d);
+    case 102: return 'Cleaning ended' + (e.d ? ' after ' + e.d + ' min' : '');
+    case 201: return 'Restarted: ' + (RESETS[+e.d] || 'reason ' + e.d).toLowerCase();
+    case 203: return 'Update installed' + (e.d ? ', ' + e.d : '');
+    default: return logName(e.c) + (e.d ? ' (' + e.d + ')' : '');
+  }
+}
+function logWhen(e) {
+  if (!e.t) return e.b ? 'Since start-up, before the clock was set' : 'Time not known';
+  const d = new Date(e.t * 1000), today = new Date().toDateString() === d.toDateString();
+  const time = d.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'}).toLowerCase();
+  return (today ? 'Today' : d.toLocaleDateString('en-US', {weekday: 'short', month: 'short', day: 'numeric'})) + ', ' + time;
+}
+let logData = null, logSeen = -1;
+function showLog() {
+  if (!logData) return;
+  const only = $('errorsOnly').checked;
+  const rows = logData.e.filter(e => !only || e.k !== 'i').map(e => {
+    const advice = e.k === 'e' ? (ERRORS[e.c] || LOG[e.c] || [])[1] : '';
+    return h('tr', {class: e.k === 'e' ? 'err' : e.k === 'c' ? 'ok' : ''}, h('td', {}, logWhen(e)),
+      h('td', {}, logWhat(e), advice ? h('small', {}, advice) : ''), h('td', {}, e.k === 'i' ? '' : String(e.c)));
+  });
+  $('logRows').replaceChildren(...(rows.length ? rows : [h('tr', {}, h('td', {colspan: 3}, only ? 'No errors.' : 'Nothing yet.'))]));
+}
+async function logLoad(changes) {
+  if (changes === logSeen) return;
+  try { logData = await api('log'); logSeen = changes; showLog(); } catch (e) {}
+}
+$('errorsOnly').oninput = e => { e.stopPropagation(); showLog(); };    // only a view: the form is not "not saved"
+$('clearLog').onclick = async () => {
+  if (!confirm('Delete everything in the log?')) return;
+  try { await api('log', {do: 'clear'}); logSeen = -1; logLoad(-2); } catch (e) { toast('The controller did not answer.'); }
+};
+
 let boardRun = 0;
 async function boardLoop(run = ++boardRun) {    // a new call ends the old round
   if (run !== boardRun || location.hash !== '#settings') return;
-  try { const b = await api('board'); if (run === boardRun) showBoard(b); }
+  try { const b = await api('board'); if (run === boardRun) { showBoard(b); logLoad(b.logChanges); } }
   catch (e) { $('board').replaceChildren(h('p', {}, 'Board details are not available' + (e.answered ? ' here.' : ' right now.'))); }
   setTimeout(() => boardLoop(run), document.hidden ? 10000 : 2000);
 }
