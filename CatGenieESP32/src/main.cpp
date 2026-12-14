@@ -470,8 +470,10 @@ static void mqttLoop() {
 // Its random password is stored on the board and printed on the serial port.
 static void wifiLoop() {
   static uint32_t lastOk = 0;
-  bool configured = setting("ssid").length(), up = WiFi.status() == WL_CONNECTED;
+  bool up = WiFi.status() == WL_CONNECTED;
   if (up) lastOk = millis();
+  // Reading the settings store takes a while, and this runs about 500 times a second: only read it when it matters.
+  bool configured = !up && !apOn && setting("ssid").length();
   if (!apOn && !up && (!configured || millis() - lastOk > 180000)) {
     if (!prefs.isKey("apPass")) {
       static const char CHARS[] = "abcdefghjkmnpqrstuvwxyz23456789";
