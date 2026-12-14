@@ -15,7 +15,9 @@ A port of MyCATControl (Arduino MKR1000) with a new web page. It uses the origin
 2. **Unplug mains power.** Connect LILYGO's T-U2T adapter to the board's USB-C port.
 3. Bare board test first: `pio run -e bench -t upload`. Relays click, sensors are simulated, nothing else may be connected.
 4. Real firmware: `pio run -e trelay8 -t upload`, then `pio device monitor`.
-5. The monitor prints the password for the `CatGenie-Setup` Wi-Fi network. Join it, open http://192.168.4.1 and enter your Wi-Fi under Settings. Write the password down: the setup network returns if your Wi-Fi is unavailable for 3 minutes.
+5. Give it your Wi-Fi, in either of two ways. Both are on when no Wi-Fi is set, and come back if your Wi-Fi is unavailable for 3 minutes.
+   - **Bluetooth:** open https://www.improv-wifi.com in Chrome or Edge on a phone or computer with Bluetooth, choose *Connect device to Wi-Fi*, pick `CatGenie` and enter your Wi-Fi. Home Assistant also finds it. The board tries the network first and keeps the old one if it fails. There is no password: anyone in range can do this while it is on.
+   - **Setup network:** the monitor prints the password for the `CatGenie-Setup` Wi-Fi network. Join it, open http://192.168.4.1 and enter your Wi-Fi under Settings. Write the password down.
 6. Open http://catgenie.local. Set a page password under Settings.
 
 Later updates: Settings > Firmware, using `.pio/build/trelay8/firmware.bin`.
@@ -31,6 +33,7 @@ Wiring is in [docs/WIRING.md](docs/WIRING.md). Read it before connecting anythin
 - The page shows timers for every stage, step and part, and warns when filling or draining is slow, or when the program stops moving. It cannot sense whether the motors really turn.
 - For testing, the cat sensor can be ignored for an hour. Only manual starts work meanwhile.
 - The red light on the board is solid while all is well and flashes when something needs attention: an error, the restart to confirm, a dirty water sensor, or the setup network showing.
+- Wi-Fi can also be set over Bluetooth (Improv), while the setup network is showing. Bluetooth is off the rest of the time.
 - The front panel is replaced by the web page, plus one optional start/stop button and buzzer.
 - RS485 sync between several CatGenies is not included. Use the lock over MQTT instead.
 - The clock comes from the internet (NTP: pool.ntp.org, Cloudflare, NIST). Until it is set, quiet hours are ignored.

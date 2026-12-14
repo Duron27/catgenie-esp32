@@ -484,7 +484,7 @@ async function loadSettings() {
     for (const f of all('.sys')) if (!f.classList.contains('dirty'))
       for (const el of f.elements) if (el.name) { if (el.type === 'checkbox') el.checked = false; else el.value = el.type === 'password' ? '' : s[el.name] ?? ''; }
     showZone();
-    $('net').textContent = s.sim ? 'This is the simulator. Network settings are not saved.' : s.ap ? 'The setup network is active. Enter your Wi-Fi details.' :
+    $('net').textContent = s.sim ? 'This is the simulator. Network settings are not saved.' : s.ap ? 'The setup network' + (s.ble ? ' and Bluetooth setup are' : ' is') + ' active. Enter your Wi-Fi details.' :
       'Connected to ' + s.ssid + ' at ' + s.ip + ', ' + (s.rssi > -60 ? 'strong' : s.rssi > -75 ? 'fair' : 'weak') + ' signal (' + s.rssi + ' dBm).';
     $('sync').textContent = 'The clock is set from internet time servers. ' +
       (s.timeSync === undefined ? '' : s.timeSync < 0 ? 'It has not been set yet.' : 'Last set ' + ago(s.timeSync) + '.');

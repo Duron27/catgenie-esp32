@@ -1,5 +1,6 @@
 // Runs the real control code against the simulated machine. See Makefile.
 #include "api.h"
+#include "improv.h"
 #include "simplant.h"
 #include <cstdio>
 
@@ -245,6 +246,26 @@ int main() {
     Reply a; CHECK(apiHandle(g, true, "/api/tasklist/4", "text=rubbish", a) && a.code == 400);
     CHECK(apiHandle(g, true, "/api/cmd", "do=nope", a) && a.code == 400);
     CHECK(!apiHandle(g, false, "/api/other", "", a)); }
+
+  // --- Bluetooth Wi-Fi setup packets
+  { auto pkt = [](std::vector<uint8_t> v) { uint8_t c = 0; for (auto b : v) c += b; v.push_back(c); return v; };
+    auto parse = [](const std::vector<uint8_t> &v) { return improv::parse(v.data(), v.size()); };
+    auto ok = parse(pkt({1, 15, 4, 'h', 'o', 'm', 'e', 9, 's', 'e', 'c', 'r', 'e', 't', '1', '2', '3'}));
+    CHECK(ok.error == improv::NONE && ok.command == improv::WIFI && ok.ssid == "home" && ok.pass == "secret123");
+    auto open = parse(pkt({1, 6, 4, 'h', 'o', 'm', 'e', 0}));
+    CHECK(open.error == improv::NONE && open.pass.empty());
+    auto badSum = pkt({1, 6, 4, 'h', 'o', 'm', 'e', 0}); badSum.back()++;
+    CHECK(parse(badSum).error == improv::BAD_PACKET);
+    CHECK(parse(pkt({1, 5, 4, 'h', 'o', 'm', 'e'})).error == improv::BAD_PACKET);           // no password length
+    CHECK(parse(pkt({1, 6, 9, 'h', 'o', 'm', 'e', 0})).error == improv::BAD_PACKET);        // name runs past the end
+    CHECK(parse(pkt({1, 7, 4, 'h', 'o', 'm', 'e', 0, 'x'})).error == improv::BAD_PACKET);   // extra byte
+    CHECK(parse(pkt({1, 2, 0, 0})).error == improv::NO_CONNECT);                            // empty name
+    CHECK(parse(pkt({1, 9, 4, 'h', 'o', 'm', 'e', 3, 'a', 'b', 'c'})).error == improv::NO_CONNECT);  // short password
+    CHECK(parse(pkt({3, 0})).command == improv::DEVICE_INFO && parse(pkt({3, 0})).error == improv::NONE);
+    CHECK(parse(pkt({2, 0})).error == improv::UNKNOWN_COMMAND);
+    CHECK(parse({1}).error == improv::BAD_PACKET && parse({}).error == improv::BAD_PACKET);
+    auto r = improv::result(1, {"http://x"});
+    CHECK(r == std::string("\x01\x09\x08http://x", 11) + (char)(1 + 9 + 8 + 'h' + 't' + 't' + 'p' + ':' + '/' + '/' + 'x')); }
 
   printf("%d checks, %d failed\n", checks, fails);
   return fails != 0;

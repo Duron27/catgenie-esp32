@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <ESPmDNS.h>
 #include <LittleFS.h>
+#include <NimBLEDevice.h>
 #include <Preferences.h>
 #include <PubSubClient.h>
 #include <Update.h>
@@ -14,6 +15,7 @@
 #include <esp_task_wdt.h>
 #include "api.h"
 #include "assets.h"
+#include "improv.h"
 #include "pins.h"
 #ifdef BENCH_MODE
 #include "simplant.h"
@@ -205,6 +207,7 @@ struct Lock {
 };
 
 static volatile bool apOn = false;                   // the setup network is showing
+static bool bleOn = false;                           // Bluetooth setup is on
 
 // Status light: solid while all is well, flashing when something needs attention.
 static void panel() {
@@ -300,7 +303,7 @@ static void systemGet() {
   for (auto &s : SETTINGS)
     if (!s.secret) r.body += jsonStr(s.key) + ":" + jsonStr(setting(s.key).c_str()) + ",";
   r.body += "\"ip\":" + jsonStr(WiFi.localIP().toString().c_str()) + ",\"rssi\":" + std::to_string(WiFi.RSSI()) +
-            ",\"ap\":" + (apOn ? "true" : "false") + ",\"mqttOk\":" + (mqtt.connected() ? "true" : "false") +
+            ",\"ap\":" + (apOn ? "true" : "false") + ",\"ble\":" + (bleOn ? "true" : "false") + ",\"mqttOk\":" + (mqtt.connected() ? "true" : "false") +
             ",\"timeSync\":" + std::to_string(lastSync ? (long)(time(nullptr) - lastSync) : -1L) +
             ",\"hasPassword\":" + (adminPw.length() ? "true" : "false") + ",\"version\":" + jsonStr(FW_VERSION) +
             ",\"diag\":{\"uptime\":" + std::to_string(millis() / 1000) + ",\"loops\":" + std::to_string(ctlLoops) +
@@ -415,6 +418,142 @@ static void wifiLoop() {
   }
 }
 
+// ---------------------------------------------------------------- Bluetooth setup
+
+// Improv Wi-Fi over Bluetooth, on whenever the setup network is. Phones and computers set
+// the Wi-Fi with https://www.improv-wifi.com (Chrome or Edge) or Home Assistant.
+// Like the standard allows, it asks for no button press: anyone in range can use it while it is on.
+static const char *IMPROV_SVC = "00467768-6228-2272-4663-277478268000";
+static const char *improvUuid(char last) {
+  static char u[37];
+  strcpy(u, IMPROV_SVC);
+  u[35] = last;
+  return u;
+}
+static NimBLECharacteristic *bleState, *bleError, *bleResult;
+static portMUX_TYPE bleMux = portMUX_INITIALIZER_UNLOCKED;
+static std::string blePacket;                        // written by the Bluetooth task, read by loop()
+static bool blePending = false;
+
+struct ImprovWrite : NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic *c) override {
+    std::string v = c->getValue();
+    portENTER_CRITICAL(&bleMux);
+    if (!blePending) { blePacket = v; blePending = true; }
+    portEXIT_CRITICAL(&bleMux);
+  }
+};
+
+static void bleAdvertise(uint8_t state) {
+  NimBLEAdvertisementData ad, scan;
+  ad.setFlags(BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP);
+  ad.setCompleteServices(NimBLEUUID(IMPROV_SVC));
+  const char data[6] = {(char)state, 0, 0, 0, 0, 0};          // state, capabilities (none), reserved
+  ad.setServiceData(NimBLEUUID((uint16_t)0x4677), std::string(data, 6));
+  scan.setName("CatGenie");
+  auto *a = NimBLEDevice::getAdvertising();
+  bool was = a->isAdvertising();
+  if (was) a->stop();
+  a->setAdvertisementData(ad);
+  a->setScanResponseData(scan);
+  if (was) a->start();
+}
+
+static void bleSetState(uint8_t s) {
+  bleState->setValue(&s, 1);
+  bleState->notify();
+  bleAdvertise(s);
+}
+static void bleSetError(uint8_t e) {
+  bleError->setValue(&e, 1);
+  bleError->notify();
+}
+static void bleSendResult(const std::string &r) {
+  bleResult->setValue((const uint8_t *)r.data(), r.size());
+  bleResult->notify();
+}
+
+static void bleStart() {
+  NimBLEDevice::init("CatGenie");
+  auto *server = NimBLEDevice::createServer();
+  auto *svc = server->createService(IMPROV_SVC);
+  uint8_t zero = 0, authorized = improv::AUTHORIZED;
+  svc->createCharacteristic(improvUuid('5'), NIMBLE_PROPERTY::READ)->setValue(&zero, 1);   // no identify
+  bleState = svc->createCharacteristic(improvUuid('1'), NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+  bleError = svc->createCharacteristic(improvUuid('2'), NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+  svc->createCharacteristic(improvUuid('3'), NIMBLE_PROPERTY::WRITE)->setCallbacks(new ImprovWrite);
+  bleResult = svc->createCharacteristic(improvUuid('4'), NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+  bleState->setValue(&authorized, 1);
+  bleError->setValue(&zero, 1);
+  svc->start();
+  bleAdvertise(improv::AUTHORIZED);
+  NimBLEDevice::getAdvertising()->start();
+  bleOn = true;
+  Serial.println("Bluetooth setup is on");
+}
+
+static void bleStop() {
+  NimBLEDevice::deinit(true);                        // gives its memory back
+  bleOn = false;
+  blePending = false;
+  Serial.println("Bluetooth setup is off");
+}
+
+// Tries the new network while the setup network keeps running. Saves it only if it works.
+static void bleLoop() {
+  static bool trying = false, holding = false;
+  static uint32_t since = 0;
+  static String ssid, pass;
+  if (!bleOn) { if (apOn) bleStart(); return; }
+
+  if (trying) {
+    if (WiFi.status() == WL_CONNECTED) {
+      prefs.putString("ssid", ssid);
+      prefs.putString("pass", pass);
+      trying = false;
+      bleSetState(improv::PROVISIONED);
+      bleSendResult(improv::result(improv::WIFI, {std::string("http://") + WiFi.localIP().toString().c_str()}));
+      Serial.printf("Bluetooth setup joined %s\n", ssid.c_str());
+      holding = true;                                // lets the phone read the result
+      since = millis();
+    } else if (millis() - since > 20000) {
+      trying = false;
+      bleSetError(improv::NO_CONNECT);
+      bleSetState(improv::AUTHORIZED);
+      auto old = setting("ssid");
+      if (old.length()) WiFi.begin(old.c_str(), setting("pass").c_str());
+      else { WiFi.disconnect(); WiFi.mode(WIFI_AP); }
+    }
+    return;
+  }
+  if (holding && millis() - since < 3000) return;
+  holding = false;
+  if (!apOn) return bleStop();
+
+  std::string packet;
+  portENTER_CRITICAL(&bleMux);
+  bool got = blePending;
+  if (got) { packet.swap(blePacket); blePending = false; }
+  portEXIT_CRITICAL(&bleMux);
+  if (!got) return;
+  auto req = improv::parse((const uint8_t *)packet.data(), packet.size());
+  if (req.error) return bleSetError(req.error);
+  if (req.command == improv::DEVICE_INFO) {
+    bleSetError(improv::NONE);
+    return bleSendResult(improv::result(improv::DEVICE_INFO, {"CatGenie", FW_VERSION, "ESP32", "catgenie"}));
+  }
+  { Lock l; if (genie.cleaning()) return bleSetError(improv::UNKNOWN); }
+  ssid = req.ssid.c_str();
+  pass = req.pass.c_str();
+  bleSetError(improv::NONE);
+  bleSetState(improv::PROVISIONING);
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.disconnect();
+  WiFi.begin(ssid.c_str(), pass.c_str());
+  trying = true;
+  since = millis();
+}
+
 void setup() {
   hal.relaysOff();                                   // before anything else
   Serial.begin(115200);
@@ -456,6 +595,7 @@ void setup() {
 
 void loop() {
   wifiLoop();
+  bleLoop();
   web.handleClient();
   mqttLoop();
   if (restartAt && (int32_t)(millis() - restartAt) >= 0) { { Lock l; genie.allOff(); } ESP.restart(); }
