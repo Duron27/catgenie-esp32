@@ -12,18 +12,18 @@
 
 | Relay | GPIO | Load |
 |---|---|---|
-| K1 | 33 | Water valve |
-| K2 | 32 | Bowl motor power |
-| K3 | 13 | Drain pump |
-| K4 | 12 | Bowl direction |
+| K1 | 33 | Scoop direction, fed by K3 |
+| K2 | 32 | Bowl direction, fed by K4 |
+| K3 | 13 | Scoop motor power |
+| K4 | 12 | Bowl motor power |
 | K5 | 21 | Dryer fan and heater, **through a separate relay or contactor rated for the heater** |
-| K6 | 19 | Scoop motor power |
-| K7 | 18 | Dosage pump |
-| K8 | 5 | Scoop direction |
+| K6 | 19 | Water valve |
+| K7 | 18 | Dosage (soap) pump |
+| K8 | 5 | Drain pump |
 
 Bowl and scoop motors: the power relay's NO contact feeds the direction relay's COM. The direction relay's NC and NO contacts go to the two motor windings, with the motor capacitor between those windings. Resting position (NC) must be bowl counter-clockwise and scoop up; if a motor turns the wrong way, swap NC and NO.
 
-The schematic's capacitor and resistor values are for 230 V. The original author lists these parts as different for 110 V: F1, R1, R60, R61, C101, C102, C103, R100. Reuse or match the values on your own 110 V board. Keep K8 as a direction relay: its pin goes high for a moment at power-up.
+The schematic's capacitor and resistor values are for 230 V. The original author lists these parts as different for 110 V: F1, R1, R60, R61, C101, C102, C103, R100. Reuse or match the values on your own 110 V board. K8's pin goes high for a moment at power-up, so the drain pump may blip then. Never move the water valve or the dryer to K8.
 
 ## Signals (3.3 V maximum on every pin)
 

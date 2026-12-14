@@ -3,17 +3,18 @@
 #include "tasklist.h"
 
 // Relay outputs, active HIGH, in the order of enum Output (not of K1-K8).
-// GPIO5 (K8) is pulled high while the ESP32 boots, so it only gets a direction
-// relay, which does nothing until the matching motor relay closes.
+// Traced from the user's machine. GPIO5 (K8) is pulled high for a moment while
+// the ESP32 boots, so the drain pump may blip at power-up; that is harmless.
+// Never put the water valve or the dryer on K8.
 constexpr uint8_t RELAY_PIN[OUT_COUNT] = {
-  33,  // K1 water valve
+  19,  // K6 water valve
   21,  // K5 dryer (fan + heater, through a contactor)
-  13,  // K3 drain pump
-  12,  // K4 bowl direction
-  32,  // K2 bowl motor
-  19,  // K6 scoop motor
+  5,   // K8 drain pump
+  32,  // K2 bowl direction, fed by K4
+  12,  // K4 bowl motor power
+  13,  // K3 scoop motor power
   18,  // K7 dosage pump
-  5,   // K8 scoop direction
+  33,  // K1 scoop direction, fed by K3
 };
 
 constexpr uint8_t PIN_WATER_SENSOR = 34;   // analog, through a divider
