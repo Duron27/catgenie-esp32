@@ -181,20 +181,31 @@ static void panel() {
   digitalWrite(PIN_STATUS_LED, attention && t / 500 % 2);  // LOW = lit
 }
 
+// Diagnostics, shown in /api/system: where the control task is and how often it ran.
+static volatile uint32_t ctlLoops = 0, ctlAt = 0;
+static volatile uint8_t ctlStep = 0;   // 1 lock, 2 poll, 3 tick, 4 panel, 5 sleep
+
 // Cleaning runs in its own task, so a slow network can never delay it. If the task
 // ever hangs, the watchdog restarts the board, which opens every relay.
 static void controlTask(void *) {
   esp_task_wdt_add(nullptr);
   TickType_t wake = xTaskGetTickCount();
   for (;;) {
+    ctlStep = 1;
     {
       Lock l;
+      ctlStep = 2;
       hal.poll();
       hal.idle = !genie.cleaning();
+      ctlStep = 3;
       genie.tick(millis());
+      ctlStep = 4;
       panel();
     }
+    ctlLoops++;
+    ctlAt = millis();
     esp_task_wdt_reset();
+    ctlStep = 5;
     vTaskDelayUntil(&wake, pdMS_TO_TICKS(10));
     if (xTaskGetTickCount() - wake > 100) wake = xTaskGetTickCount();
   }
@@ -241,7 +252,10 @@ static void systemGet() {
   r.body += "\"ip\":" + jsonStr(WiFi.localIP().toString().c_str()) + ",\"rssi\":" + std::to_string(WiFi.RSSI()) +
             ",\"ap\":" + (apOn ? "true" : "false") + ",\"mqttOk\":" + (mqtt.connected() ? "true" : "false") +
             ",\"timeSync\":" + std::to_string(lastSync ? (long)(time(nullptr) - lastSync) : -1L) +
-            ",\"hasPassword\":" + (adminPw.length() ? "true" : "false") + ",\"version\":" + jsonStr(FW_VERSION) + "}";
+            ",\"hasPassword\":" + (adminPw.length() ? "true" : "false") + ",\"version\":" + jsonStr(FW_VERSION) +
+            ",\"diag\":{\"uptime\":" + std::to_string(millis() / 1000) + ",\"loops\":" + std::to_string(ctlLoops) +
+            ",\"loopAgoMs\":" + std::to_string(millis() - ctlAt) + ",\"step\":" + std::to_string(ctlStep) +
+            ",\"reset\":" + std::to_string((int)esp_reset_reason()) + ",\"heap\":" + std::to_string(ESP.getFreeHeap()) + "}}";
   reply(r);
 }
 
