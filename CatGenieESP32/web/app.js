@@ -627,7 +627,7 @@ function processes(b) {
   const tasks = [...b.procs].sort((x, y) => x.idle - y.idle || y.u - x.u || y.m - x.m);
   for (const p of tasks) {
     const name = p.idle ? 'Idle (nothing to do)' : PROCS[p.n] || p.n;
-    add(name, p.n + ' · priority ' + p.p + (p.s >= 0 ? ' · ' + size(p.s) + ' stack spare' : ''), coreText(p.c), p);
+    add(name, p.n + (p.s >= 0 ? ' · ' + size(p.s) + ' stack spare' : ''), coreText(p.c), p);
     if (!p.main) continue;
     const web = b.loop.find(l => l.n === 'Web page');
     const parts = b.loop.filter(l => l !== web).concat(b.paths.map(x => ({...x, n: 'Web page ' + x.n})));
