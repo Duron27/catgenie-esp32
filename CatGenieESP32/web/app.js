@@ -489,9 +489,6 @@ async function loadSettings() {
     $('sync').textContent = 'The clock is set from internet time servers. ' +
       (s.timeSync === undefined ? '' : s.timeSync < 0 ? 'It has not been set yet.' : 'Last set ' + ago(s.timeSync) + '.');
     $('mqttState').textContent = !s.mqttHost ? 'Off.' : s.mqttOk ? 'Connected to ' + s.mqttHost + '.' : 'Not connected to ' + s.mqttHost + '.';
-    $('pwState').textContent = s.hasPassword ? 'A password is set.' : 'No password is set. Anyone on your Wi-Fi can control the machine.';
-    $('noPass').hidden = !s.hasPassword;
-    $('open').hidden = s.hasPassword || s.sim || s.ap;
     $('version').textContent = 'Installed version: ' + s.version;
     $('sim').hidden = !s.sim;
   } catch (e) { toast('Could not load the settings.'); }

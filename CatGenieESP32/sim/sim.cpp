@@ -52,7 +52,7 @@ static void serve(int c, Genie &g, SimHal &h) {
   path = path.substr(0, path.find('?'));
   Reply r;
   if (path == "/") path = "/index.html";
-  if (path == "/api/system") r.body = post ? "{\"ok\":true}" : "{\"sim\":true,\"version\":\"simulator\",\"ssid\":\"\",\"ip\":\"localhost\",\"rssi\":0,\"tz\":\"EST5EDT,M3.2.0,M11.1.0\",\"mqttHost\":\"\",\"mqttPort\":1883,\"mqttUser\":\"\",\"mqttPub\":\"/home/openhab/cat\",\"mqttSub\":\"/home/cat\",\"mqttOk\":false,\"hasPassword\":false,\"ap\":false}";
+  if (path == "/api/system") r.body = post ? "{\"ok\":true}" : "{\"sim\":true,\"version\":\"simulator\",\"ssid\":\"\",\"ip\":\"localhost\",\"rssi\":0,\"tz\":\"EST5EDT,M3.2.0,M11.1.0\",\"mqttHost\":\"\",\"mqttPort\":1883,\"mqttUser\":\"\",\"mqttPub\":\"/home/openhab/cat\",\"mqttSub\":\"/home/cat\",\"mqttOk\":false,\"ap\":false}";
   else if (path == "/api/sim" && post) {
     auto p = parseForm(body);
     bool on = p["on"] == "1";

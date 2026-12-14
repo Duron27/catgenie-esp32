@@ -18,7 +18,7 @@ A port of MyCATControl (Arduino MKR1000) with a new web page. It uses the origin
 5. Give it your Wi-Fi, in either of two ways. Both are on when no Wi-Fi is set, and come back if your Wi-Fi is unavailable for 3 minutes.
    - **Bluetooth:** open https://www.improv-wifi.com in Chrome or Edge on a phone or computer with Bluetooth, choose *Connect device to Wi-Fi*, pick `CatGenie` and enter your Wi-Fi. Home Assistant also finds it. The board tries the network first and keeps the old one if it fails. There is no password: anyone in range can do this while it is on.
    - **Setup network:** the monitor prints the password for the `CatGenie-Setup` Wi-Fi network. Join it, open http://192.168.4.1 and enter your Wi-Fi under Settings. Write the password down.
-6. Open http://catgenie.local. Set a page password under Settings.
+6. Open http://catgenie.local. The page has no password: anyone on your Wi-Fi can use it.
 
 Later updates: Settings > Firmware, using `.pio/build/trelay8/firmware.bin`.
 

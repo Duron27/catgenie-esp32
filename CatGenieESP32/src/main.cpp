@@ -270,7 +270,7 @@ static Preferences prefs;
 static WebServer web(80);
 static WiFiClient net;
 static PubSubClient mqtt(net);
-static String adminPw, mqttHost, mqttSub, mqttPub;
+static String mqttHost, mqttSub, mqttPub;
 static bool updateOk = false;
 static uint32_t restartAt = 0;
 static volatile time_t lastSync = 0;                 // when an internet time server last set the clock
@@ -281,7 +281,6 @@ static const Setting SETTINGS[] = {
   {"tz", "EST5EDT,M3.2.0,M11.1.0", 60, false},
   {"mqttHost", "", 60, false}, {"mqttPort", "1883", 5, false}, {"mqttUser", "", 60, false}, {"mqttPass", "", 60, true},
   {"mqttPub", "/home/openhab/cat", 60, false}, {"mqttSub", "/home/cat", 60, false},
-  {"admin", "", 60, true},
 };
 static String setting(const char *key) {
   for (auto &s : SETTINGS) if (!strcmp(s.key, key)) return prefs.isKey(key) ? prefs.getString(key) : String(s.fallback);
@@ -293,7 +292,6 @@ static void reply(const Reply &r) {
   web.send(r.code, r.type.c_str(), r.body.c_str());
 }
 
-static bool allowed() { return !adminPw.length() || web.authenticate("admin", adminPw.c_str()); }
 // Other websites cannot send this header, so they cannot operate the machine through a visitor's browser.
 static bool postAllowed() { return web.header("X-CatGenie") == "1"; }
 
@@ -305,7 +303,7 @@ static void systemGet() {
   r.body += "\"ip\":" + jsonStr(WiFi.localIP().toString().c_str()) + ",\"rssi\":" + std::to_string(WiFi.RSSI()) +
             ",\"ap\":" + (apOn ? "true" : "false") + ",\"ble\":" + (bleOn ? "true" : "false") + ",\"mqttOk\":" + (mqtt.connected() ? "true" : "false") +
             ",\"timeSync\":" + std::to_string(lastSync ? (long)(time(nullptr) - lastSync) : -1L) +
-            ",\"hasPassword\":" + (adminPw.length() ? "true" : "false") + ",\"version\":" + jsonStr(FW_VERSION) +
+            ",\"version\":" + jsonStr(FW_VERSION) +
             ",\"diag\":{\"uptime\":" + std::to_string(millis() / 1000) + ",\"loops\":" + std::to_string(ctlLoops) +
             ",\"loopAgoMs\":" + std::to_string(millis() - ctlAt) + ",\"step\":" + std::to_string(ctlStep) +
             ",\"reset\":" + std::to_string((int)esp_reset_reason()) + ",\"heap\":" + std::to_string(ESP.getFreeHeap()) + "}}";
@@ -317,14 +315,12 @@ static std::string systemSet(Params p) {
   if (p.count("pass") && p["pass"].size() < 8) return "Wi-Fi password needs at least 8 characters";
   if (p.count("mqttPort") && (atoi(p["mqttPort"].c_str()) < 1 || atoi(p["mqttPort"].c_str()) > 65535)) return "MQTT port is not valid";
   { Lock l; if (genie.cleaning()) return "Wait until cleaning has finished"; genie.allOff(); }
-  if (p["adminClear"] == "1") p["admin"] = "";
   for (auto &s : SETTINGS) if (p.count(s.key)) prefs.putString(s.key, p[s.key].c_str());
   restartAt = millis() + 1000;
   return "";
 }
 
 static void handle() {
-  if (!allowed()) return web.requestAuthentication(DIGEST_AUTH, "CatGenie");
   bool post = web.method() == HTTP_POST;
   std::string path = web.uri().c_str(), body = post ? web.arg("plain").c_str() : "";
   if (post && !postAllowed()) return reply(apiResult("Request refused"));
@@ -347,7 +343,7 @@ static void uploadChunk() {
   HTTPUpload &u = web.upload();
   if (u.status == UPLOAD_FILE_START) {
     updateOk = false;
-    if (!allowed() || !postAllowed()) return;
+    if (!postAllowed()) return;
     { Lock l; if (genie.cleaning()) return; genie.allOff(); }
     updateOk = Update.begin(UPDATE_SIZE_UNKNOWN);
   } else if (u.status == UPLOAD_FILE_WRITE) {
@@ -360,7 +356,6 @@ static void uploadChunk() {
   }
 }
 static void uploadDone() {
-  if (!allowed()) return web.requestAuthentication(DIGEST_AUTH, "CatGenie");
   if (updateOk) restartAt = millis() + 1000;
   reply(apiResult(updateOk ? "" : "Update failed. Check the file, and that no cleaning is running."));
 }
@@ -566,7 +561,7 @@ void setup() {
   xTaskCreatePinnedToCore(controlTask, "control", 12288, nullptr, 5, nullptr, 1);
   xTaskCreatePinnedToCore(catSensorTask, "cat", 4096, nullptr, 1, nullptr, 1);
 
-  adminPw = setting("admin");
+  prefs.remove("admin");                             // the page password of 2.4.0 and before
   mqttHost = setting("mqttHost"); mqttSub = setting("mqttSub"); mqttPub = setting("mqttPub");
   WiFi.persistent(false);
   WiFi.setHostname("catgenie");

@@ -74,7 +74,6 @@
     <p id="ignoring" role="status" hidden><span></span><button id="ignoreEnd">Use the sensor again</button></p>
     <p id="notice" role="status" hidden><span></span><button id="noticeClear">Dismiss</button></p>
     <p id="noCat" hidden>The cat sensor is off, so the machine cannot tell if the cat is inside. Check the bowl before you start. <a href="#settings">Settings</a></p>
-    <p id="open" hidden>Anyone on your Wi-Fi can control this machine. <a href="#settings">Set a password</a></p>
 
     <div id="single" class="card">
       <h2>Run one stage</h2>
@@ -203,15 +202,6 @@
         <label>Time zone <select id="zone"></select></label>
         <label id="tzRaw">Time zone code <input name="tz" maxlength="60" autocapitalize="off"><small>POSIX format</small></label>
         <p id="sync" class="full"></p>
-      </div></fieldset>
-      <div class="save"><button class="primary">Save and restart</button></div>
-    </form>
-
-    <form class="sys">
-      <fieldset><legend>Page password</legend><div class="fields">
-        <p id="pwState" class="full"></p>
-        <label>New password <input type="password" name="admin" maxlength="60" autocomplete="new-password" placeholder="Unchanged"><small>The user name is admin</small></label>
-        <label class="tog" id="noPass"><span>Remove the password</span><input type="checkbox" role="switch" name="adminClear"></label>
       </div></fieldset>
       <div class="save"><button class="primary">Save and restart</button></div>
     </form>
