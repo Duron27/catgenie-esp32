@@ -1,4 +1,4 @@
-/* Same colours as the Garage Hub page, so the two look related. */
+/* Colours shared with the author's other board pages, so they look related. */
 :root{--bg:#eef2f6;--card:#fff;--card2:#f1f4f8;--ink:#18202a;--dim:#566576;--line:#d5dde6;--accent:#0868be;--on:#fff;--bad:#c22f28;--ok:#1c7a3a;
 --warnbg:#fff3d6;--water:#3ea6ff;--r:16px;color-scheme:light}
 @media(prefers-color-scheme:dark){:root{--bg:#0f1419;--card:#18202a;--card2:#1f2935;--ink:#e8edf2;--dim:#9aa8b7;--line:#2a3644;--accent:#3ea6ff;--on:#08131d;--bad:#ff7a72;--ok:#4fd273;
