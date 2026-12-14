@@ -34,7 +34,7 @@ Wiring is in [docs/WIRING.md](docs/WIRING.md). Read it before connecting anythin
 - For testing, the cat sensor can be ignored for an hour. Only manual starts work meanwhile.
 - The red light on the board is solid while all is well and flashes when something needs attention: an error, the restart to confirm, a dirty water sensor, or the setup network showing.
 - Wi-Fi can also be set over Bluetooth (Improv), while the setup network is showing. Bluetooth is off the rest of the time.
-- Settings ends with what the board reports about itself: processor use per core, memory, firmware and file space, network details and why it last restarted. Processor use is sampled every millisecond, so it is close but not exact.
+- Settings ends with what the board reports about itself: processor use per core, memory, firmware and file space, network details and why it last restarted. Processor use is sampled every millisecond, so it is close but not exact. A process list shows each task, busiest first, and splits the main loop into the web addresses it answers, the Wi-Fi check, Bluetooth and MQTT, so a spike shows its cause.
 - The front panel is replaced by the web page, plus one optional start/stop button and buzzer.
 - RS485 sync between several CatGenies is not included. Use the lock over MQTT instead.
 - The clock comes from the internet (NTP: pool.ntp.org, Cloudflare, NIST). Until it is set, quiet hours are ignored.

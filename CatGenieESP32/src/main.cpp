@@ -317,26 +317,125 @@ static void systemGet() {
 
 // ---------------------------------------------------------------- board information
 
-// Processor use: every 1 ms tick, each core notes whether it was doing anything but idling.
-static TaskHandle_t idleTask[2], controlHandle, catHandle;
-static volatile uint32_t tickAll[2], tickBusy[2];
-static uint8_t cpuUse[2];                            // percent over the last 2 s
-static void IRAM_ATTR tick0() { tickAll[0]++; if (xTaskGetCurrentTaskHandleForCPU(0) != idleTask[0]) tickBusy[0]++; }
-static void IRAM_ATTR tick1() { tickAll[1]++; if (xTaskGetCurrentTaskHandleForCPU(1) != idleTask[1]) tickBusy[1]++; }
+// Processor use. Every 1 ms tick each core notes which task it is running and, when that is
+// the main loop, what the loop is doing. Every 2 s the counts become percentages.
+// Tasks are named from inside the tick while they run: a task that has since ended keeps
+// its row, and its handle is never used again, so nothing reads freed memory.
+enum LoopAct : uint8_t { ACT_OTHER, ACT_WEB, ACT_WIFI, ACT_BLE, ACT_MQTT, ACT_COUNT };
+static const char *const ACT_NAMES[ACT_COUNT] = {"Housekeeping", "Web page", "Wi-Fi check", "Bluetooth setup", "MQTT"};
+constexpr int MAX_SEEN = 24, MAX_PATHS = 16;
+struct Seen { TaskHandle_t h; uint32_t ticks; char name[16]; uint8_t prio; };
+static Seen seen[2][MAX_SEEN];
+static volatile uint8_t seenN[2];
+static volatile uint8_t loopAct = ACT_OTHER;
+static volatile int8_t loopPath = -1;                // web address being answered, index into pathName
+static volatile uint32_t tickAll[2], tickBusy[2], actTicks[ACT_COUNT], pathTicks[MAX_PATHS];
+static TaskHandle_t idleTask[2], loopHandle, controlHandle, catHandle;
+
+static void IRAM_ATTR sample(int c) {
+  tickAll[c]++;
+  TaskHandle_t t = xTaskGetCurrentTaskHandleForCPU(c);
+  if (t != idleTask[c]) tickBusy[c]++;
+  if (t == loopHandle) {
+    actTicks[loopAct]++;
+    int8_t p = loopPath;
+    if (loopAct == ACT_WEB && p >= 0) pathTicks[p]++;
+  }
+  Seen *s = seen[c];
+  int n = seenN[c];
+  for (int i = 0; i < n; i++) if (s[i].h == t) { s[i].ticks++; return; }
+  if (n == MAX_SEEN) return;
+  const char *name = pcTaskGetName(t);
+  int k = 0;
+  for (; name && name[k] && k < 15; k++) s[n].name[k] = name[k];
+  s[n].name[k] = 0;
+  s[n].prio = uxTaskPriorityGetFromISR(t);
+  s[n].h = t;
+  s[n].ticks = 1;
+  seenN[c] = n + 1;                                  // only now visible to the reader
+}
+static void IRAM_ATTR tick0() { sample(0); }
+static void IRAM_ATTR tick1() { sample(1); }
 static void cpuStart() {
   for (int c = 0; c < 2; c++) idleTask[c] = xTaskGetIdleTaskHandleForCPU(c);
+  loopHandle = xTaskGetCurrentTaskHandle();          // setup() runs in the loop task
   esp_register_freertos_tick_hook_for_cpu(tick0, 0);
   esp_register_freertos_tick_hook_for_cpu(tick1, 1);
 }
+
+// Web addresses get a row each; the last row collects the rest.
+static char pathName[MAX_PATHS][24];
+static int pathN = 0;
+static int8_t pathIndex(const char *p) {
+  for (int i = 0; i < pathN; i++) if (!strncmp(pathName[i], p, sizeof pathName[i] - 1)) return i;
+  if (pathN < MAX_PATHS - 1) { strlcpy(pathName[pathN], p, sizeof pathName[0]); return pathN++; }
+  strlcpy(pathName[MAX_PATHS - 1], "other addresses", sizeof pathName[0]);
+  pathN = MAX_PATHS;
+  return MAX_PATHS - 1;
+}
+
+// One line of the process list: use in the last 2 s and the highest seen, in tenths of a percent of one core.
+struct Use { uint32_t last = 0; uint16_t now = 0, peak = 0; uint32_t peakAt = 0; };
+static void account(Use &u, uint32_t ticks, uint32_t window) {
+  uint32_t d = ticks - u.last;
+  u.last = ticks;
+  u.now = window ? std::min<uint32_t>(1000, 1000ull * d / window) : 0;
+  if (u.now >= u.peak) { u.peak = u.now; u.peakAt = millis(); }
+}
+struct Proc { TaskHandle_t h; const char *name; uint8_t prio, cores; Use use[2]; uint16_t now, peak; uint32_t peakAt; };
+static Proc procs[2 * MAX_SEEN];
+static int procN = 0;
+static Use actUse[ACT_COUNT], pathUse[MAX_PATHS];
+static uint8_t cpuUse[2];                            // percent over the last 2 s
+
 static void cpuLoop() {
-  static uint32_t at = 0, all[2], busy[2];
+  static uint32_t at = 0, all[2], busy[2], window[2];
   if (millis() - at < 2000) return;
   at = millis();
   for (int c = 0; c < 2; c++) {
     uint32_t a = tickAll[c], b = tickBusy[c];
-    if (a != all[c]) cpuUse[c] = 100 * (b - busy[c]) / (a - all[c]);
+    window[c] = a - all[c];
+    if (window[c]) cpuUse[c] = 100 * (b - busy[c]) / window[c];
     all[c] = a; busy[c] = b;
   }
+  for (int c = 0; c < 2; c++)
+    for (int i = 0, n = seenN[c]; i < n; i++) {
+      Seen &s = seen[c][i];
+      int k = 0;
+      while (k < procN && procs[k].h != s.h) k++;
+      if (k == procN) { procs[k] = Proc{s.h, s.name, s.prio, 0, {}, 0, 0, 0}; procN++; }
+      procs[k].cores |= 1 << c;
+      account(procs[k].use[c], *(volatile uint32_t *)&s.ticks, window[c]);
+    }
+  for (int k = 0; k < procN; k++) {
+    Proc &p = procs[k];
+    p.now = std::min(1000, p.use[0].now + p.use[1].now);
+    if (p.now >= p.peak) { p.peak = p.now; p.peakAt = millis(); }
+  }
+  for (int a = 0; a < ACT_COUNT; a++) account(actUse[a], actTicks[a], window[1]);
+  for (int i = 0; i < pathN; i++) account(pathUse[i], pathTicks[i], window[1]);
+}
+
+static std::string useJson(const char *name, const Use &u) {
+  return "{\"n\":" + jsonStr(name) + ",\"u\":" + std::to_string(u.now) + ",\"m\":" + std::to_string(u.peak) +
+         ",\"a\":" + std::to_string((millis() - u.peakAt) / 1000) + "}";
+}
+static std::string procsJson() {
+  std::string j = "\"procs\":[";
+  for (int k = 0; k < procN; k++) {
+    Proc &p = procs[k];
+    // Spare stack only for our own tasks, which never end.
+    TaskHandle_t own = p.h == loopHandle || p.h == controlHandle || p.h == catHandle ? p.h : nullptr;
+    j += std::string(k ? "," : "") + "{\"n\":" + jsonStr(p.name) + ",\"c\":" + std::to_string(p.cores) +
+         ",\"p\":" + std::to_string(p.prio) + ",\"u\":" + std::to_string(p.now) + ",\"m\":" + std::to_string(p.peak) +
+         ",\"a\":" + std::to_string((millis() - p.peakAt) / 1000) + ",\"idle\":" + (p.h == idleTask[0] || p.h == idleTask[1] ? "1" : "0") +
+         ",\"main\":" + (p.h == loopHandle ? "1" : "0") + ",\"s\":" + std::to_string(own ? (long)uxTaskGetStackHighWaterMark(own) : -1L) + "}";
+  }
+  j += "],\"loop\":[";
+  for (int a = 0; a < ACT_COUNT; a++) j += (a ? "," : "") + useJson(ACT_NAMES[a], actUse[a]);
+  j += "],\"paths\":[";
+  for (int i = 0; i < pathN; i++) j += (i ? "," : "") + useJson(pathName[i], pathUse[i]);
+  return j + "]";
 }
 
 static std::string macStr(esp_mac_type_t type) {
@@ -347,6 +446,12 @@ static std::string macStr(esp_mac_type_t type) {
   return s;
 }
 
+// Measuring the firmware reads all of it from flash, about half a second, so it is done once.
+static uint32_t sketchSize() {
+  static uint32_t size = ESP.getSketchSize();
+  return size;
+}
+
 static void boardGet() {
   std::string j = "{";
   auto num = [&](const char *k, long long v) { j += jsonStr(k) + ":" + std::to_string(v) + ","; };
@@ -355,6 +460,7 @@ static void boardGet() {
   str("chip", ESP.getChipModel()); num("chipRev", ESP.getChipRevision()); num("cores", ESP.getChipCores());
   num("mhz", ESP.getCpuFreqMHz()); num("cpu0", cpuUse[0]); num("cpu1", cpuUse[1]);
   num("tasks", uxTaskGetNumberOfTasks());
+  j += procsJson() + ",";
   num("stackControl", uxTaskGetStackHighWaterMark(controlHandle));
   num("stackCat", uxTaskGetStackHighWaterMark(catHandle));
   num("stackLoop", uxTaskGetStackHighWaterMark(nullptr));
@@ -362,7 +468,7 @@ static void boardGet() {
   num("heapMin", ESP.getMinFreeHeap()); num("heapBlock", ESP.getMaxAllocHeap()); num("psram", ESP.getPsramSize());
   num("flashSize", ESP.getFlashChipSize()); num("flashMhz", ESP.getFlashChipSpeed() / 1000000);
   auto *part = esp_ota_get_running_partition();
-  str("appPart", part ? part->label : ""); num("appSlot", part ? part->size : 0); num("appUsed", ESP.getSketchSize());
+  str("appPart", part ? part->label : ""); num("appSlot", part ? part->size : 0); num("appUsed", sketchSize());
   num("fsSize", LittleFS.totalBytes()); num("fsUsed", LittleFS.usedBytes());
   nvs_stats_t nvs{};
   nvs_get_stats(nullptr, &nvs);
@@ -399,6 +505,7 @@ static std::string systemSet(Params p) {
 static void handle() {
   bool post = web.method() == HTTP_POST;
   std::string path = web.uri().c_str(), body = post ? web.arg("plain").c_str() : "";
+  loopPath = pathIndex(path.c_str());
   if (post && !postAllowed()) return reply(apiResult("Request refused"));
   if (path == "/api/system") { if (post) reply(apiResult(systemSet(parseForm(body)))); else systemGet(); return; }
   if (path == "/api/board" && !post) return boardGet();
@@ -418,6 +525,7 @@ static void handle() {
 
 static void uploadChunk() {
   HTTPUpload &u = web.upload();
+  loopPath = pathIndex("/api/update");
   if (u.status == UPLOAD_FILE_START) {
     updateOk = false;
     if (!postAllowed()) return;
@@ -669,11 +777,12 @@ void setup() {
 }
 
 void loop() {
-  wifiLoop();
-  bleLoop();
-  cpuLoop();
-  web.handleClient();
-  mqttLoop();
+  loopAct = ACT_WIFI; wifiLoop();
+  loopAct = ACT_BLE; bleLoop();
+  loopAct = ACT_OTHER; cpuLoop();
+  loopAct = ACT_WEB; web.handleClient(); loopPath = -1;
+  loopAct = ACT_MQTT; mqttLoop();
+  loopAct = ACT_OTHER;
   if (restartAt && (int32_t)(millis() - restartAt) >= 0) { { Lock l; genie.allOff(); } ESP.restart(); }
   delay(2);
 }

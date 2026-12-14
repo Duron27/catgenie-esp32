@@ -578,7 +578,7 @@ function showBoard(b) {
       ['Wi-Fi', b.wifiUp ? 'Connected to ' + b.ssid : 'Not connected'],
       ...(b.wifiUp ? [
         ['Signal', b.rssi + ' dBm, ' + signal],
-        ['Channel', b.channel],
+        ['Channel', b.channel + (b.channel <= 14 ? ' (2.4 GHz)' : ''), 'This board has no 5 GHz radio'],
         ['Access point', b.bssid],
         ['IP address', b.ip],
         ['Subnet mask', b.mask],
@@ -602,19 +602,53 @@ function showBoard(b) {
       ['Last restart', RESETS[b.reset] || 'Code ' + b.reset],
     ]],
   ];
-  $('board').replaceChildren(...groups.map(([name, rows]) => h('fieldset', {},
+  const sets = groups.map(([name, rows]) => h('fieldset', {},
     h('legend', {}, name),
     h('dl', {}, rows.map(([k, v, note, pc]) => h('div', {},
       h('dt', {}, k, note ? h('small', {}, note) : ''),
       h('dd', {}, String(v)),
-      pc === undefined ? '' : h('div', {class: 'use' + (pc > 85 ? ' high' : ''), style: '--pc:' + Math.min(100, pc).toFixed(1) + '%'})))))));
+      pc === undefined ? '' : h('div', {class: 'use' + (pc > 85 ? ' high' : ''), style: '--pc:' + Math.min(100, pc).toFixed(1) + '%'}))))));
+  if (b.procs) sets.splice(1, 0, processes(b));
+  $('board').replaceChildren(...sets);
+}
+
+// Task names as the system gives them, in plain words.
+const PROCS = {loopTask: 'Main loop', control: 'Machine control', cat: 'Cat sensor', tiT: 'Network stack', wifi: 'Wi-Fi driver',
+  sys_evt: 'System events', arduino_events: 'Network events', esp_timer: 'Timers', 'Tmr Svc': 'Software timers', ipc0: 'Core-to-core calls',
+  ipc1: 'Core-to-core calls', mdns: 'Name service (catgenie.local)', nimble_host: 'Bluetooth host', btController: 'Bluetooth radio'};
+const pct = t => (t / 10).toFixed(t && t < 100 ? 1 : 0) + '%';
+const peakText = p => pct(p.m) + (p.m ? ', ' + (p.a < 60 ? 'just now' : ago(p.a)) : '');
+// Busiest first, so whatever causes a spike rises to the top. The main loop is split into what it was doing.
+function processes(b) {
+  const rows = [];
+  const add = (name, raw, cores, p, child) => rows.push(h('tr', {class: (child ? 'sub' : '') + (p.u >= 50 && !p.idle ? ' hot' : '')},
+    h('td', {}, name, raw ? h('small', {}, raw) : ''), h('td', {}, cores), h('td', {}, pct(p.u)), h('td', {}, peakText(p))));
+  const coreText = c => c === 3 ? 'Both' : c === 2 ? '1' : '0';
+  const tasks = [...b.procs].sort((x, y) => x.idle - y.idle || y.u - x.u || y.m - x.m);
+  for (const p of tasks) {
+    const name = p.idle ? 'Idle (nothing to do)' : PROCS[p.n] || p.n;
+    add(name, p.n + ' · priority ' + p.p + (p.s >= 0 ? ' · ' + size(p.s) + ' stack spare' : ''), coreText(p.c), p);
+    if (!p.main) continue;
+    const web = b.loop.find(l => l.n === 'Web page');
+    const parts = b.loop.filter(l => l !== web).concat(b.paths.map(x => ({...x, n: 'Web page ' + x.n})));
+    if (web) {
+      const rest = {n: 'Web page, other work', u: Math.max(0, web.u - b.paths.reduce((s, x) => s + x.u, 0)), m: web.m, a: web.a};
+      parts.push(rest);
+    }
+    for (const l of parts.filter(l => l.m).sort((x, y) => y.u - x.u || y.m - x.m)) add(l.n, '', '', l, true);
+  }
+  return h('fieldset', {}, h('legend', {}, 'Processes'),
+    h('div', {class: 'procs'},
+      h('p', {}, 'Each core is checked 1000 times a second. Busiest first. Percent of one core over the last 2 seconds.'),
+      h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Process'), h('th', {}, 'Core'), h('th', {}, 'Now'), h('th', {}, 'Highest'))),
+        h('tbody', {}, rows))));
 }
 let boardRun = 0;
 async function boardLoop(run = ++boardRun) {    // a new call ends the old round
   if (run !== boardRun || location.hash !== '#settings') return;
   try { const b = await api('board'); if (run === boardRun) showBoard(b); }
   catch (e) { $('board').replaceChildren(h('p', {}, 'Board details are not available' + (e.answered ? ' here.' : ' right now.'))); }
-  setTimeout(() => boardLoop(run), document.hidden ? 10000 : 3000);
+  setTimeout(() => boardLoop(run), document.hidden ? 10000 : 2000);
 }
 
 // ---------------------------------------------------------------- set up the page
