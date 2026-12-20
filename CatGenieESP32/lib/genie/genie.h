@@ -59,6 +59,7 @@ enum Error {
 // Log codes: errors 1 to 99 are the error codes above. Board errors and events:
 enum LogCode {
   LOG_WIFI = 20,                                // Wi-Fi lost (written by the board code)
+  LOG_WATER_CUT = 21,                           // water reached the probes and the valve was closed; detail: cleaning or test mode
   LOG_CLEAN_START = 101,                        // detail: program number, or "stage N"
   LOG_CLEAN_END = 102,                          // detail: minutes it ran
   LOG_RESTART = 201,                            // detail: reset reason number (an error when it was a crash)

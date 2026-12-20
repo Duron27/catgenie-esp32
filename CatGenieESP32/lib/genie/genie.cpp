@@ -279,12 +279,20 @@ void Genie::tick100() {
       else set((Output)i, false);
     }
 
+  // Read every 100 ms while cleaning or while the water runs.
+  if (state || out[OUT_WATER]) water = hal.waterSensor();
+  // Overfill guard: water at the metal probes always closes the valve, in a cleaning or in test mode.
+  if (out[OUT_WATER] && cfg.probe && water > cfg.sensFull) {
+    set(OUT_WATER, false);
+    changed();
+    if (waitWater != 1) note('i', LOG_WATER_CUT, state ? "cleaning" : "test mode");   // not the normal end of a fill
+  }
+
   if (!state) return;
   phaseT[state]++;
   stepT++;
   if (limitT && ++ranT >= limitT) { stageDone(); raiseArm(); return; }
   if (out[OUT_WATER]) drainT = 0; else if (out[OUT_DRAIN]) drainT++;
-  water = hal.waterSensor();
   if (waitT > 0) waitT--;
   if (waitWater == 1 && (water > cfg.sensFull || (cfg.valveCheck && !hal.waterValveOn()))) waitWater = waitT = 0;
   else if (waitWater == 2 && water < cfg.sensFree) waitWater = waitT = 0;
@@ -607,6 +615,7 @@ std::string Genie::serviceOutput(const std::string &what, const std::string &a) 
     set(OUT_DRYER, on, 15 * 60);
   } else if (what == "water") {
     if (on && out[OUT_DRYER]) return "Turn the dryer off first";
+    if (on && cfg.probe && hal.waterSensor() > cfg.sensFull) return "Water is touching the probes: the bowl is full";
     set(OUT_WATER, on, 110);
   } else return "Unknown output";
   return "";

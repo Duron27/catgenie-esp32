@@ -81,6 +81,10 @@ const localTime = m => ((m / 60 | 0) % 12 || 12) + ':' + String(m % 60).padStart
 const timer = s => (s / 60 | 0) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 const mins = s => s >= 60 ? Math.ceil(s / 60) + ' min' : s + ' s';
 const levels = () => cfg || {sensService: 350, sensFree: 580, sensFull: 850};
+// Metal probes only tell dry from wet, and read low: their gauge spans only the range they reach.
+const probeCal = () => { try { return JSON.parse(localStorage.probeCal || '{}'); } catch (e) { return {}; } };
+const gaugeMax = () => !(cfg && cfg.probe) ? 1023 : Math.min(1023, Math.max(150, cfg.sensFull * 1.6, (probeCal().wet || 0) * 1.15));
+const probeWord = (w, l) => w > l.sensFull ? 'Water at the probes' : w > l.sensService ? 'Unclear' : 'Dry';
 
 function describe(s) {                               // [mood, headline, detail]
   if (s.state) {
@@ -157,8 +161,15 @@ function show(s) {
   $('catLive').textContent = s.catKind === 2 ? far : 'sensor off';
   const cat = !s.catKind ? 'Sensor off' : s.ignoreCat ? 'Sensor ignored' : s.catKind === 2 && s.catMm < 0 ? 'Sensor not answering' : s.cat ? 'Here now' : s.catRecent ? 'Just left' : 'Not seen';
   $('cat').textContent = cat;
-  $('waterWord').textContent = (s.water > l.sensFull ? 'Full' : s.water > l.sensFree ? 'Part full' : s.water > l.sensService ? 'Unclear' : 'Empty') + ' (' + s.water + ')';
+  const probe = cfg && cfg.probe;
+  $('waterWord').textContent = (probe ? probeWord(s.water, l) : s.water > l.sensFull ? 'Full' : s.water > l.sensFree ? 'Part full' : s.water > l.sensService ? 'Unclear' : 'Empty') + ' (' + s.water + ')';
   $('waterLive').textContent = s.water;
+  $('probeCal').hidden = !probe;
+  if (probe) {
+    const c = probeCal();
+    $('probeState').textContent = probeWord(s.water, l).toLowerCase();
+    $('probeDry').textContent = c.dry ?? '–'; $('probeWet').textContent = c.wet ?? '–';
+  }
   $('outs').textContent = running.join(', ') || 'Nothing';
   $('clock').textContent = s.clock < 0 ? 'Waiting for internet time' : localTime(s.clock);
   $('quietClock').textContent = s.clock < 0 ? 'They are ignored until the clock is set.' : 'It is ' + localTime(s.clock) + ' now.';
@@ -174,13 +185,13 @@ function show(s) {
   }
 }
 function drawGauge(g, value) {
-  const l = levels(), key = [l.sensService, l.sensFree, l.sensFull].join();
+  const l = levels(), max = gaugeMax(), key = [l.sensService, l.sensFree, l.sensFull, max].join();
   if (g.dataset.key !== key) {
     g.dataset.key = key;
     g.innerHTML = '<i></i>' + [['sensService', 'Dirty'], ['sensFree', 'Empty'], ['sensFull', 'Full']]
-      .map(([k, t]) => '<b style="left:' + l[k] / 10.23 + '%"><span>' + t + '</span></b>').join('');
+      .map(([k, t]) => '<b style="left:' + Math.min(100, l[k] / max * 100) + '%"><span>' + t + '</span></b>').join('');
   }
-  g.firstChild.style.width = Math.min(100, value / 10.23) + '%';
+  g.firstChild.style.width = Math.min(100, value / max * 100) + '%';
 }
 function showRun(s) {
   $('track').firstChild.style.width = (s.total ? Math.min(100, 100 - 100 * s.remaining / s.total) : 0) + '%';
@@ -640,7 +651,7 @@ function pinUse(p, b, s) {                       // [what is connected, reading,
     case 'IO23': return kind === 2 ? ['VL53L0X data', '', 1] : ['Cat sensor light', kind === 1 ? 'pulsing' : 'off', kind === 1, kind === 1];
     case 'IO26': return [probe ? 'Water probe power' : 'Water sensor light', '', 1];
     case 'IO27': return ['Cat sensor', kind === 1 ? (s.cat ? 'cat seen' : 'clear') : 'not used', kind === 1, kind === 1 && s.cat];
-    case 'IO34': return ['Water sensor', 'reads ' + (s.water ?? '–'), 1];
+    case 'IO34': return [probe ? 'Water probe' : 'Water sensor', 'reads ' + (s.water ?? '–') + (probe && s.water != null ? ', ' + probeWord(s.water, levels()).toLowerCase() : ''), 1];
     case 'IO35': return ['Dryer fuse check', b.fuseOk ? 'power seen' : 'no power', 1, b.fuseOk];
     case 'IO36': return ['Water valve check', b.valveFb ? 'power seen' : 'no power', 1, b.valveFb];
     case 'IO04': return ['Start button', b.button ? 'pressed' : 'not pressed', 1, b.button];
@@ -733,7 +744,7 @@ function processes(b) {
 // ---------------------------------------------------------------- log
 
 // Errors 1 to 99 use ERRORS above. Board errors and events:
-const LOG = {20: ['Wi-Fi lost', 'It was gone for at least 30 seconds.'], 101: ['Cleaning started'], 102: ['Cleaning ended'],
+const LOG = {20: ['Wi-Fi lost', 'It was gone for at least 30 seconds.'], 21: ['Water shut off at the probes'], 101: ['Cleaning started'], 102: ['Cleaning ended'],
   201: ['Restarted'], 203: ['Update installed']};
 const logName = c => (ERRORS[c] || LOG[c] || ['Code ' + c])[0];
 function logWhat(e) {
@@ -743,6 +754,7 @@ function logWhat(e) {
     case 102: return 'Cleaning ended' + (e.d ? ' after ' + e.d + ' min' : '');
     case 201: return 'Restarted: ' + (RESETS[+e.d] || 'reason ' + e.d).toLowerCase();
     case 203: return 'Update installed' + (e.d ? ', ' + e.d : '');
+    case 21: return 'Water shut off: it reached the probes' + (e.d ? ' (' + e.d + ')' : '');
     default: return logName(e.c) + (e.d ? ' (' + e.d + ')' : '');
   }
 }
@@ -767,6 +779,18 @@ async function logLoad(changes) {
   if (changes === logSeen) return;
   try { logData = await api('log'); logSeen = changes; showLog(); } catch (e) {}
 }
+// Probe readings, dry and wet, fill in the three levels: dirty and empty just above dry, full halfway to wet.
+for (const b of all('[data-probe]')) b.onclick = () => {
+  if (!st) return;
+  const c = probeCal(); c[b.dataset.probe] = st.water; localStorage.probeCal = JSON.stringify(c);
+  if (c.dry == null || c.wet == null) return toast('Now take the other reading');
+  const gap = c.wet - c.dry;
+  if (gap < 30) return toast('Wet and dry read almost the same (' + c.dry + ' and ' + c.wet + '). Check the probe wiring.');
+  const f = $('cfg'), set = (n, v) => f.elements[n].value = Math.round(v);
+  set('sensService', c.dry + gap * .3); set('sensFree', c.dry + gap * .4); set('sensFull', c.dry + gap * .5);
+  f.classList.add('dirty');
+  toast('Levels filled in. Check them and save.');
+};
 $('errorsOnly').oninput = e => { e.stopPropagation(); showLog(); };    // only a view: the form is not "not saved"
 $('clearLog').onclick = async () => {
   if (!confirm('Delete everything in the log?')) return;

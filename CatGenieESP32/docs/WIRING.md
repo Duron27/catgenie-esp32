@@ -67,6 +67,10 @@ Settings > Sensors lets you use simpler sensors instead of the original ones. **
 - Use titanium, graphite or 316 (A4) stainless. Plain steel rusts.
 - Readings are low numbers on the 0-1023 scale (0.35 V is about 108). Start with dirty 60, empty 78 and full 108, then check against the live reading with the bowl dry and with water touching both probes.
 
+With the probe setting on, water touching the probes always closes the water valve at once, in a cleaning or in test mode, and test mode will not open it while they are wet. This is a firmware guard only: a float switch in the valve's power line still protects against a stuck relay or a frozen board.
+
+To set the levels, use Settings > Sensors: press "Probes are dry now" with the bowl dry, then "Probes are in water now" with both probes in a cup of tap water, check the levels it fills in, and save.
+
 A probe only knows "touching water" or not, so it cannot see a dirty sensor the way the optical one does. A reading above "dirty" with a dry bowl means water is standing at the probes or something is bridging them.
 
 ## Overflow cut-off

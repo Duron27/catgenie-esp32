@@ -5,7 +5,7 @@ Status notes, so work can carry on from any computer. Build and install steps ar
 ## Hardware state (2026-12-19)
 
 - Controller: LILYGO T-Relay-8 (ESP32, 8 relays), powered by a 110 V-to-5 V supply into USB-C.
-- Firmware 2.10.1 runs on the board. It records cat visits (Home > Cat visits, /api/visits). Page at http://catgenie.local.
+- Firmware 2.11.0 runs on the board. It records cat visits (Home > Cat visits, /api/visits), and in probe mode water at the probes always closes the valve. Page at http://catgenie.local.
 - Relays: dryer on K5 (IO21), bowl motor power on K2 (IO32). The scoop direction relay K1 is wired reversed, so the firmware turns K1 on to raise the arm (since 2.3.1).
 - IO35/IO36 (dryer fuse, valve feedback) float while unwired and read "power seen". That's expected until they're wired.
 - The board has no clock battery. Time comes from NTP.
@@ -15,7 +15,7 @@ Status notes, so work can carry on from any computer. Build and install steps ar
 Nothing is wired to the CatGenie yet: no sensors, no mains loads, no overflow cut-off.
 
 - **Cat:** the original cat sensor is broken. A VL53L0X laser module (board marked "VL53L0XV2") is being wired. Wiring: VIN 3V3, GND, SDA IO23, SCL IO14 (moved from IO22 in 2.9.1 because its header pin broke off), XSHUT and GPIO1 left open; aim down at the bowl from the hood top, or across the entrance, with no plastic over its face. Then Settings > Sensors > VL53L0X, and set "Cat is closer than" below the empty reading with the bowl turning. The cat sensor setting is VL53L0X on the board. The first sensor from a 4-pack never answered on IO22; it may be faulty.
-- **Water:** two metal probes, on/off only. "Metal probe water sensor" is already on in Settings. Probe A on IO26 through 330 ohm, probe B on IO34 with 10k to GND. Starting levels: dirty 60, empty 78, full 108, then calibrate dry vs. wet. The previous setup needed up to about 145 s to fill, but the firmware caps the valve at 120 s, so check the real fill time.
+- **Water:** two metal probes, on/off only. "Metal probe water sensor" is already on in Settings. Probe A on IO26 through 330 ohm, probe B on IO34 with 10k to GND. Starting levels: dirty 60, empty 78, full 108, then calibrate dry vs. wet. The board still had the optical defaults (350/580/850) on 2026-12-19: dry reads 44. Use Settings > Sensors > "Probes are dry now" / "Probes are in water now" to fill in the levels, and save before the water supply is connected. The previous setup needed up to about 145 s to fill, but the firmware caps the valve at 120 s, so check the real fill time.
 - **Scoop arm position (proposed, not approved):** two waterproof reed switches with a magnet on the arm, top on a free pin, not IO14 (now the VL53L0X clock), bottom on IO39 (10k to 3V3). Firmware would stop at each end and raise an error on a jam. Ask before building it.
 
 ## Flood failsafe (ideas, not built)

@@ -203,6 +203,23 @@ int main() {
     Rig r2; r2.disk = r.disk; Genie g2(r2); g2.begin(r2.t); CHECK(r2.catLow && r2.probe && g2.cfg.catLow);
     CHECK(g.setConfig(parseForm("catLow=0&probe=0")).empty() && !r.catLow && !r.probe); }
 
+  // --- metal probes: water at the probes always closes the valve
+  auto cuts = [](Genie &g) { int n = 0; for (auto &e : g.log.items) n += e.code == LOG_WATER_CUT; return n; };
+  { Rig r; Genie g(r); g.begin(r.t); g.setConfig(parseForm("probe=1&sensService=100&sensFree=500&sensFull=800"));
+    g.setService(true); CHECK(g.serviceOutput("water", "on").empty());
+    r.run(g, 60); CHECK(!r.p.out[OUT_WATER] && r.maxLevel < 1.01 && cuts(g) == 1);          // test mode
+    CHECK(!g.serviceOutput("water", "on").empty() && !r.p.out[OUT_WATER]);                    // and it will not reopen
+    g.setService(false); }
+  { Rig r; Genie g(r); g.begin(r.t); g.clearError(); g.setConfig(parseForm("probe=1&sensService=100&sensFree=500&sensFull=800"));
+    r.disk["task4"] = "<CATGenie>\ntasklist start 4\nwater on\nwait 60\nwater stop\nwait 1\ntasklist end\n";
+    CHECK(g.start(4).empty()); r.run(g, 50);                                                  // a program that would overfill
+    CHECK(!r.p.out[OUT_WATER] && r.maxLevel < 1.01 && cuts(g) == 1); }
+  { Rig r; Genie g(r); g.begin(r.t); g.clearError(); g.setConfig(parseForm("probe=1&sensService=100&sensFree=500&sensFull=800"));
+    g.start(1); int secs = 0; while (g.cleaning() && secs < 7200) { r.run(g, 1); secs++; }
+    CHECK(g.error() == 0 && r.maxLevel < 1.01 && cuts(g) == 0); }                             // normal fills are not logged
+  { Rig r; Genie g(r); g.begin(r.t); g.setService(true); g.serviceOutput("water", "on");     // optical sensor: unchanged
+    r.run(g, 60); CHECK(r.p.out[OUT_WATER]); g.setService(false); }
+
   // --- no cat sensor, the default: by hand only
   { Rig r; r.disk.clear(); Genie g(r); g.begin(r.t); r.cat = true; r.mm = 50;
     CHECK(g.cfg.catKind == CAT_NONE && r.kind == CAT_NONE);

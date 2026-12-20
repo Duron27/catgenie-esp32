@@ -193,6 +193,11 @@
       </div></fieldset>
       <fieldset><legend>Sensors</legend><div class="fields">
         <div class="full"><p>Live water reading: <b id="waterLive">–</b></p><div class="gauge"></div></div>
+        <div class="full" id="probeCal" hidden>
+          <p>Metal probes: <b id="probeState">–</b>. Dry reading <b id="probeDry">–</b>, wet reading <b id="probeWet">–</b>.</p>
+          <div class="row"><button type="button" data-probe="dry">Probes are dry now</button><button type="button" data-probe="wet">Probes are in water now</button></div>
+          <small>Take both readings: the three levels below are then filled in from them. Check them and save. Water touching the probes always shuts the water off, in a cleaning or in test mode.</small>
+        </div>
         <label>Needs cleaning above <input type="number" name="sensService" min="1" max="1023" required><small>With an empty bowl</small></label>
         <label>Empty below <input type="number" name="sensFree" min="1" max="1023" required></label>
         <label>Full above <input type="number" name="sensFull" min="1" max="1023" required></label>
@@ -202,7 +207,7 @@
           <label class="tog"><span>Check the water valve<small>Stops if the valve has no power. Turn off only if this sensor is not wired.</small></span><input type="checkbox" role="switch" name="valveCheck"></label>
           <label class="tog"><span>Check the dryer fuse<small>Stops if the dryer overheats. Turn off only if this sensor is not wired.</small></span><input type="checkbox" role="switch" name="fuseCheck"></label>
           <label class="tog" id="catLowRow"><span>Cat sensor pulls low<small>Turn on for a ready-made sensor module whose output goes low when it sees something. Off for the original sensor.</small></span><input type="checkbox" role="switch" name="catLow"></label>
-          <label class="tog"><span>Metal probe water sensor<small>Two metal probes instead of the original optical sensor. The probe gets power only while it is read. Probes read low numbers: start near 60, 78 and 108 and adjust with the live reading.</small></span><input type="checkbox" role="switch" name="probe"></label>
+          <label class="tog"><span>Metal probe water sensor<small>Two metal probes instead of the original optical sensor. The probe gets power only while it is read. Probes read low numbers: take a dry and a wet reading under Sensors to set the levels. Water at the probes always shuts the water off.</small></span><input type="checkbox" role="switch" name="probe"></label>
         </div>
       </div></fieldset>
       <div class="save"><button class="primary">Save cleaning settings</button></div>
