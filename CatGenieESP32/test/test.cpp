@@ -367,6 +367,34 @@ int main() {
     Reply rep; CHECK(apiHandle(g2, false, "/api/log", "", rep) && rep.body.find("\"e\":[{") != std::string::npos);
     CHECK(apiHandle(g2, true, "/api/log", "do=clear", rep) && g2.log.items.empty() && r.disk["log"].empty()); }
 
+  // --- cat visits
+  { Rig r; r.disk["config"] = "catKind=2&catMm=250"; Genie g(r); g.begin(r.t); g.clearError();
+    r.run(g, 5); CHECK(g.visits.items.empty());
+    r.mm = 120; r.run(g, 10); r.mm = 180; r.run(g, 5);                    // in for 15 s, closest 120 mm
+    CHECK(g.statusJson().find("\"visitFor\":14") != std::string::npos);
+    r.mm = 8190; r.run(g, 20); CHECK(g.visits.items.empty());             // gone, but not for long enough yet
+    CHECK(g.statusJson().find("\"visitFor\":-1") != std::string::npos);
+    r.run(g, 15); CHECK(g.visits.items.size() == 1);
+    auto &v = g.visits.items[0];
+    CHECK(v.secs >= 14 && v.secs <= 15 && v.mm == 120 && !v.cleaning && v.thisBoot && v.t == 0 && v.up >= 5 && v.up <= 6);
+    CHECK(!r.disk["visits"].empty());
+    r.mm = 100; r.run(g, 1); r.mm = 8190; r.run(g, 40); CHECK(g.visits.items.size() == 1);        // too short: noise
+    r.mm = 100; r.run(g, 5); r.mm = 8190; r.run(g, 10); r.mm = 90; r.run(g, 5); r.mm = 8190; r.run(g, 40);
+    CHECK(g.visits.items.size() == 2 && g.visits.items[1].secs >= 19 && g.visits.items[1].secs <= 20 && g.visits.items[1].mm == 90);
+    r.mm = -1; r.run(g, 60); r.mm = 8190; r.run(g, 40); CHECK(g.visits.items.size() == 2);       // a silent sensor is no visit
+    Genie g2(r); g2.begin(r.t);
+    CHECK(g2.visits.items.size() == 2 && !g2.visits.items[0].thisBoot && g2.visits.items[0].mm == 120);
+    Reply rep; CHECK(apiHandle(g2, false, "/api/visits", "", rep) && rep.body.find("\"v\":[[") != std::string::npos);
+    CHECK(apiHandle(g2, true, "/api/visits", "do=clear", rep) && g2.visits.items.empty() && r.disk["visits"].empty()); }
+  { Rig r; Genie g(r); g.begin(r.t); g.clearError();                      // the pin sensor gives no distance
+    r.cat = true; r.run(g, 10); r.cat = false; r.run(g, 40);
+    CHECK(g.visits.items.size() == 1 && g.visits.items[0].mm == -1); }
+  { Rig r; r.disk["config"] = "catKind=2"; Genie g(r); g.begin(r.t); g.clearError();
+    r.mm = 100; r.run(g, 10); CHECK(g.setConfig(parseForm("catKind=0")).empty() && g.visits.items.size() == 1); }  // sensor turned off mid-visit
+  { VisitLog l; std::string s; for (int i = 0; i < 600; i++) s += std::to_string(1700000000 + i) + "|0|5|100|0\n";
+    l.load(s); CHECK((int)l.items.size() == VisitLog::MAX && l.items.back().t == 1700000599);
+    l.load("junk\n1|2|3|4|1\n"); CHECK(l.items.size() == 1 && l.items[0].cleaning && l.text() == "1|2|3|4|1\n"); }
+
   printf("%d checks, %d failed\n", checks, fails);
   return fails != 0;
 }

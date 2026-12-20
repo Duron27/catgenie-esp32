@@ -138,6 +138,7 @@ void Genie::begin(uint32_t nowMs) {
     else for (auto &s : p.sections) if ((int)s.at <= intr.at) intr.name = s.name;
   }
   log.load(hal.load("log"));
+  visits.load(hal.load("visits"));
   startMs = nowMs;
   err = ERR_POWER_UP;
   changed();
@@ -150,6 +151,25 @@ void Genie::note(char kind, int code, const std::string &detail) {
 
 std::string Genie::logJson() { return log.json(hal.epoch(), (now - startMs) / 1000); }
 void Genie::clearLog() { log.clear(); hal.save("log", ""); }
+std::string Genie::visitsJson() { return visits.json(hal.epoch(), (now - startMs) / 1000); }
+void Genie::clearVisits() { visits.clear(); hal.save("visits", ""); }
+
+// The cat has been gone long enough: write the visit down, unless it was too short to be real.
+void Genie::endVisit() {
+  visitOn = false;
+  changed();
+  uint32_t secs = (visitSeen - visitFrom) / 1000;
+  if (secs < VISIT_MIN_S) return;
+  Visit v;
+  int64_t e = hal.epoch();
+  v.t = e ? e - (now - visitFrom) / 1000 : 0;
+  v.up = (visitFrom - startMs) / 1000;
+  v.secs = secs;
+  v.mm = visitMm;
+  v.cleaning = visitClean;
+  visits.add(v);
+  hal.save("visits", visits.text());             // a failed write only loses the visits, nothing else
+}
 
 // Once a second: errors and cleanings that start or end are written down, and the clock dates the log.
 void Genie::watchLog() {
@@ -166,6 +186,7 @@ void Genie::watchLog() {
   if (!clockKnown && hal.epoch()) {
     clockKnown = true;
     if (log.clockSet(hal.epoch(), (now - startMs) / 1000)) hal.save("log", log.text());
+    if (visits.clockSet(hal.epoch(), (now - startMs) / 1000)) hal.save("visits", visits.text());
   }
 }
 
@@ -220,6 +241,14 @@ void Genie::trackCat() {
     seen = fault || catDist < cfg.catMm;
   }
   if (seen != catNow) { catNow = seen; catEdge = now; }
+  // Visits are recorded whatever else is going on. A silent sensor is not a visit.
+  if (seen && !fault && now - catEdge >= 20) {
+    if (!visitOn) { visitOn = true; visitFrom = now; visitMm = -1; visitClean = false; changed(); }
+    visitSeen = now;
+    if (cfg.catKind == CAT_TOF && (visitMm < 0 || catDist < visitMm)) visitMm = catDist;
+  }
+  if (visitOn && state) visitClean = true;
+  if (visitOn && now - visitSeen >= VISIT_GAP_MS) endVisit();
   if (catIn && now - catLast > 60000) { catIn = false; changed(); }
   if (!seen || now - catEdge < 20) return;       // 20 ms debounce
   catLast = now;
@@ -629,6 +658,7 @@ std::string Genie::setConfig(const Params &p) {
   auto e = cfg.set(p);
   if (!e.empty()) return e;
   if (cfg.catKind != kind) {                       // forget what the other sensor saw
+    if (visitOn) endVisit();
     catIn = catNow = catEver = false;
     catDist = -1;
     startIn = 0;
@@ -715,7 +745,8 @@ std::string Genie::statusJson() {
     ",\"locked\":" + b(locked) + ",\"childLock\":" + b(childLock) + ",\"service\":" + b(service) +
     ",\"pending\":" + b(pending) + ",\"startIn\":" + std::to_string(startIn) + ",\"quiet\":" + b(quietTime()) +
     ",\"cat\":" + b(catNow) + ",\"catRecent\":" + b(catRecent()) + ",\"catKind\":" + std::to_string(cfg.catKind) +
-    ",\"catMm\":" + std::to_string(cfg.catKind == CAT_TOF ? catDist : -1) + ",\"ignoreCat\":" + std::to_string(ignoreS) + ",\"water\":" + std::to_string(water) +
+    ",\"catMm\":" + std::to_string(cfg.catKind == CAT_TOF ? catDist : -1) + ",\"ignoreCat\":" + std::to_string(ignoreS) +
+    ",\"visits\":" + std::to_string(visits.changes) + ",\"visitFor\":" + std::to_string(visitOn && catNow ? (int)((now - visitFrom) / 1000) : -1) + ",\"water\":" + std::to_string(water) +
     ",\"idle\":" + std::to_string(idleS) + ",\"interrupted\":" + jsonStr(intr.slot ? intr.name : "") +
     ",\"intrList\":" + std::to_string(intr.slot) +
     ",\"resumeIn\":" + std::to_string(intr.slot && cfg.resume && cfg.catKind && err == ERR_POWER_UP ? std::max(0, 180 - upS) : -1) + ",\"clock\":" + std::to_string(hal.minuteOfDay()) + ",\"out\":{";

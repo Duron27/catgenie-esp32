@@ -3,6 +3,7 @@
 #pragma once
 #include "tasklist.h"
 #include "eventlog.h"
+#include "visitlog.h"
 #include <map>
 
 struct Hal {
@@ -112,6 +113,12 @@ public:
   void note(char kind, int code, const std::string &detail = "");
   std::string logJson();
   void clearLog();
+  // The cat's visits, kept in the file "visits". A visit ends once the cat has not been seen for
+  // VISIT_GAP_MS, so moving about inside does not split it. Shorter than VISIT_MIN_S is noise.
+  static constexpr uint32_t VISIT_GAP_MS = 30000, VISIT_MIN_S = 3;
+  VisitLog visits;
+  std::string visitsJson();
+  void clearVisits();
 
 private:
   Hal &hal;
@@ -149,6 +156,10 @@ private:
   bool catIn = false, catNow = false, catEver = false;
   int catDist = -1;                             // last VL53L0X distance
   uint32_t catSince = 0, catLast = 0, catEdge = 0;
+  bool visitOn = false, visitClean = false;     // the visit being recorded
+  uint32_t visitFrom = 0, visitSeen = 0;
+  int visitMm = -1;
+  void endVisit();
   int water = 0;
   // What the log last saw, so changes are written down once.
   int logErr = 0;

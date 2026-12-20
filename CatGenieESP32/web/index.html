@@ -103,6 +103,17 @@
       </div>
     </div>
 
+    <div id="visits" class="card" hidden>
+      <h2>Cat visits</h2>
+      <p id="visitSum" class="vsum">Loading…</p>
+      <div class="logbox">
+        <table class="log"><thead><tr><th>Went in</th><th>Left</th><th>Stayed</th><th>Closest</th></tr></thead>
+          <tbody id="visitRows"></tbody></table>
+        <p class="vnote">A visit ends once the cat has been out of sight for 30 seconds. Under 3 seconds is not counted. The newest 500 visits are kept through power cuts.</p>
+      </div>
+      <div class="save"><button type="button" id="visitMore" hidden>Show all</button><button type="button" id="visitCsv">Download CSV</button><button type="button" id="visitClear">Clear visits</button></div>
+    </div>
+
     <div id="sim" class="card" hidden>
       <h2>Simulator</h2>
       <div class="simrow">

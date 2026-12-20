@@ -66,7 +66,7 @@ async function refresh() {
     seenAt = Date.now();
     const sum = s.state ? s.phases[0] + s.phases[1] + s.phases[2] : -1;
     if (sum !== lastSum || !s.state) { lastSum = sum; movedAt = seenAt; }
-    show(st = s); showTimers();
+    show(st = s); showTimers(); visitShow(s);
   } catch (e) {
     $('offline').textContent = restarting ? 'Restarting. If you changed the Wi-Fi, reconnect to that network.' : 'Connection lost. Trying again…';
     $('offline').hidden = false; $('main').disabled = true;
@@ -771,6 +771,64 @@ $('errorsOnly').oninput = e => { e.stopPropagation(); showLog(); };    // only a
 $('clearLog').onclick = async () => {
   if (!confirm('Delete everything in the log?')) return;
   try { await api('log', {do: 'clear'}); logSeen = -1; logLoad(-2); } catch (e) { toast('The controller did not answer.'); }
+};
+
+// ---------------------------------------------------------------- cat visits
+
+const VISIT_ROWS = 20;
+let visitData = null, visitSeen = -1, visitAll = false, visitBusy = false;
+const visitObj = a => ({t: a[0], up: a[1], secs: a[2], mm: a[3], clean: a[4], b: a[5]});
+function stay(s) {
+  if (s < 60) return s + ' s';
+  if (s < 3600) return (s / 60 | 0) + ' min' + (s % 60 ? ' ' + s % 60 + ' s' : '');
+  return (s / 3600 | 0) + ' h ' + Math.round(s % 3600 / 60) + ' min';
+}
+const clockOf = t => new Date(t * 1000).toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'}).toLowerCase();
+function visitLeft(v) {
+  if (!v.t) return '';
+  const a = new Date(v.t * 1000), b = new Date((v.t + v.secs) * 1000);
+  return a.toDateString() === b.toDateString() ? clockOf(v.t + v.secs) : logWhen({t: v.t + v.secs});
+}
+function visitShow(s) {
+  const list = visitData ? visitData.v.map(visitObj) : [];
+  $('visits').hidden = !s.catKind && !list.length;
+  if (s.visits !== visitSeen && !visitBusy) visitLoad(s.visits);
+  const today = new Date().toDateString(), todays = list.filter(v => v.t && new Date(v.t * 1000).toDateString() === today);
+  const total = todays.reduce((n, v) => n + v.secs, 0);
+  let sum = s.visitFor >= 0 ? 'The cat is in now, for ' + timer(s.visitFor) + '. ' : '';
+  sum += !visitData ? 'Loading…' : todays.length ? 'Today: ' + todays.length + (todays.length === 1 ? ' visit, ' : ' visits, ') + stay(total) + ' in all.' : 'No visits yet today.';
+  if (list.length && list[0].t) sum += ' Last went in ' + logWhen(list[0]).replace(/^Today, /, '') + '.';
+  if ($('visitSum').textContent !== sum) $('visitSum').textContent = sum;
+}
+function visitRows() {
+  const list = visitData.v.map(visitObj), shown = visitAll ? list : list.slice(0, VISIT_ROWS);
+  const rows = shown.map(v => h('tr', {}, h('td', {}, logWhen(v)), h('td', {}, visitLeft(v)),
+    h('td', {}, stay(v.secs), v.clean ? h('small', {}, 'During a cleaning') : ''), h('td', {}, v.mm >= 0 ? v.mm + ' mm' : '–')));
+  $('visitRows').replaceChildren(...(rows.length ? rows : [h('tr', {}, h('td', {colspan: 4}, 'No visits recorded yet.'))]));
+  $('visitMore').hidden = list.length <= VISIT_ROWS;
+  $('visitMore').textContent = visitAll ? 'Show fewer' : 'Show all ' + list.length;
+  $('visitCsv').disabled = !list.length;
+}
+async function visitLoad(changes) {
+  visitBusy = true;
+  try { visitData = await api('visits'); visitSeen = changes; } catch (e) { visitBusy = false; return; }   // tried again at the next refresh
+  visitBusy = false;
+  visitRows();
+  if (st) visitShow(st);
+}
+$('visitMore').onclick = () => { visitAll = !visitAll; visitRows(); };
+$('visitCsv').onclick = () => {
+  const q = x => '"' + String(x).replace(/"/g, '""') + '"', when = t => t ? new Date(t * 1000).toLocaleString('en-US') : 'time not known';
+  const lines = [['Went in', 'Left', 'Seconds', 'Closest (mm)', 'During a cleaning'].map(q).join(',')];
+  for (const v of visitData.v.map(visitObj).reverse())
+    lines.push([when(v.t), v.t ? when(v.t + v.secs) : '', v.secs, v.mm >= 0 ? v.mm : '', v.clean ? 'yes' : 'no'].map(q).join(','));
+  const a = h('a', {href: URL.createObjectURL(new Blob([lines.join('\r\n') + '\r\n'], {type: 'text/csv'})),
+    download: 'cat-visits-' + new Date().toISOString().slice(0, 10) + '.csv'});
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('visitClear').onclick = async () => {
+  if (!confirm('Delete every recorded visit?')) return;
+  try { await api('visits', {do: 'clear'}); visitSeen = -1; } catch (e) { toast('The controller did not answer.'); }
 };
 
 let boardRun = 0;
