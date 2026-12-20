@@ -635,7 +635,8 @@ const HEADER = [['IO22', 'IO26', 'IO34', 'IO39', 'NC', 'NC', 'IO35', 'IO15', 'IO
 function pinUse(p, b, s) {                       // [what is connected, reading, in use, reading is "on"]
   const kind = s.catKind, probe = cfg && cfg.probe;
   switch (p) {
-    case 'IO22': return kind === 2 ? ['VL53L0X clock', s.catMm >= 0 ? s.catMm + ' mm' : 'no answer', 1, s.cat] : ['Buzzer', 'optional', 1];
+    case 'IO22': return ['Buzzer', kind === 2 ? 'off with the VL53L0X' : 'optional', kind !== 2];
+    case 'IO14': return kind === 2 ? ['VL53L0X clock', s.catMm >= 0 ? s.catMm + ' mm' : 'no answer', 1, s.cat] : ['Free', '', 0];
     case 'IO23': return kind === 2 ? ['VL53L0X data', '', 1] : ['Cat sensor light', kind === 1 ? 'pulsing' : 'off', kind === 1, kind === 1];
     case 'IO26': return [probe ? 'Water probe power' : 'Water sensor light', '', 1];
     case 'IO27': return ['Cat sensor', kind === 1 ? (s.cat ? 'cat seen' : 'clear') : 'not used', kind === 1, kind === 1 && s.cat];

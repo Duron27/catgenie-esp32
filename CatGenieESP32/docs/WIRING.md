@@ -44,14 +44,14 @@ Avoid IO2 and IO15; they affect how the board starts.
 
 Settings > Sensors lets you use simpler sensors instead of the original ones. **The cat sensor is off until you choose one there.**
 
-**VL53L0X distance sensor**, for the cat. Disconnect the infrared cat sensor, its LED and any buzzer first, because this uses their pins.
+**VL53L0X distance sensor**, for the cat. Disconnect the infrared cat sensor and its LED first, because SDA uses the LED pin. SCL is on IO14 (it was IO22 before 2.9.1).
 
 | Module | Board |
 |---|---|
 | VIN | 3V3, not 5 V |
 | GND | GND |
 | SDA | IO23, no resistor |
-| SCL | IO22, no resistor |
+| SCL | IO14, no resistor |
 
 - Leave XSHUT and GPIO1 open. Keep the wires short, about 30 cm.
 - Mount it out of reach of splashes, with a clear view of where the cat sits.
