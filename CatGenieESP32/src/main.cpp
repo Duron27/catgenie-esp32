@@ -72,9 +72,18 @@ public:
         ready = tof.init() && tof.setMeasurementTimingBudget(33000);
         n = 0;
         if (!ready) { delay(1000); continue; }
-        tof.startContinuous();
+        tof.startContinuous(50);                     // a reading every 50 ms is plenty for a cat
       }
-      int mm = tof.readRangeContinuousMillimeters();
+      // Sleep until the reading is ready. The library would ask the sensor nonstop, which kept
+      // this task busy about 85% of the time.
+      uint32_t askedAt = millis();
+      bool timedOut = false;
+      while (!(tof.readReg(VL53L0X::RESULT_INTERRUPT_STATUS) & 0x07)) {
+        if (tof.last_status || millis() - askedAt > 200) { timedOut = true; break; }
+        delay(5);
+      }
+      if (timedOut) { ready = false; continue; }
+      int mm = tof.readRangeContinuousMillimeters();   // ready now, so this returns at once
       if (tof.timeoutOccurred() || tof.last_status || mm == 65535) { ready = false; continue; }
       // The middle of three readings, so one stray value does nothing.
       if (n >= 2) { tofMm = max(min(a, b), min(max(a, b), mm)); tofAt = millis(); tofSeen = true; } else n++;

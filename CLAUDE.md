@@ -5,7 +5,7 @@ Status notes, so work can carry on from any computer. Build and install steps ar
 ## Hardware state (2026-12-19)
 
 - Controller: LILYGO T-Relay-8 (ESP32, 8 relays), powered by a 110 V-to-5 V supply into USB-C.
-- Firmware 2.10.0 runs on the board. It records cat visits (Home > Cat visits, /api/visits). Page at http://catgenie.local.
+- Firmware 2.10.1 runs on the board. It records cat visits (Home > Cat visits, /api/visits). Page at http://catgenie.local.
 - Relays: dryer on K5 (IO21), bowl motor power on K2 (IO32). The scoop direction relay K1 is wired reversed, so the firmware turns K1 on to raise the arm (since 2.3.1).
 - IO35/IO36 (dryer fuse, valve feedback) float while unwired and read "power seen". That's expected until they're wired.
 - The board has no clock battery. Time comes from NTP.
